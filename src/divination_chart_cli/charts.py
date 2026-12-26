@@ -1,6 +1,6 @@
 """Build a requested report once. CLI and MCP use the same entry points."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
@@ -49,12 +49,31 @@ def _clock_options(clock: Clock) -> dict[str, Any]:
     }
 
 
+@contextmanager
+def _clock_errors(field: str) -> Iterator[None]:
+    """Map divicast's local-clock errors to the field that resolves this instant."""
+    try:
+        yield
+    except ValueError as exc:
+        if str(exc).startswith("ambiguous local time:"):
+            hint = (
+                "请在目标时间中指定 UTC 偏移，如 2024-11-03T01:30:00-04:00"
+                if field == "query.target_at"
+                else "用 fold 选择第一次（0）或第二次（1），CLI 使用 --fold"
+            )
+            raise QueryError("AMBIGUOUS_LOCAL_TIME", "该时间在当地出现两次", field, hint) from exc
+        if str(exc) == "nonexistent local time":
+            raise QueryError("NONEXISTENT_LOCAL_TIME", "该时间在当地不存在，请核对时区和时间", field) from exc
+        raise
+
+
 def generate_bazi(request: BaziRequest) -> BirthChartReport:
     birth, query = request.birth, request.query
     gender = Gender.Male if birth.gender == "male" else Gender.Female
     dt = _moment(birth.at, birth.timezone)
     if birth.timezone:
-        chart = BirthChart.from_local_time(dt, gender, **_clock_options(birth), rules=request.rules)
+        with _clock_errors("birth.at"):
+            chart = BirthChart.from_local_time(dt, gender, **_clock_options(birth), rules=request.rules)
     else:
         chart = BirthChart.from_normalized_time(dt, gender, rules=request.rules)
     target = None
@@ -62,7 +81,8 @@ def generate_bazi(request: BaziRequest) -> BirthChartReport:
         target = _moment(query.target_at, birth.timezone)
         if birth.timezone and target.tzinfo is None:
             # Resolve in the birth zone. A repeated target hour needs an explicit offset.
-            target = TimeContext.from_local_time(target, timezone=birth.timezone).instant_utc
+            with _clock_errors("query.target_at"):
+                target = TimeContext.from_local_time(target, timezone=birth.timezone).instant_utc
     return chart.report(
         target_dt=target,
         cycle_count=query.cycle_count,
@@ -77,7 +97,8 @@ def _calendar(clock: CastTime | MonthDayInput) -> dict[str, Any]:
         return {"month_day": MonthDay(*clock.month_day)}
     dt = _moment(clock.at, clock.timezone)
     if clock.timezone:
-        return {"now": TimeContext.from_local_time(dt, **_clock_options(clock))}
+        with _clock_errors("time.at"):
+            return {"now": TimeContext.from_local_time(dt, **_clock_options(clock))}
     if clock.pillars is not None:
         return {"now": dt, "bazi": FourPillars(*(SixtyJiazi.parse(p) for p in clock.pillars))}
     return {"now": dt}
@@ -136,6 +157,19 @@ def _select(chart: DivinatorySymbol, selector: str) -> Wuxing | LineInHexagram:
     return match
 
 
+def replay_request(
+    request: LiuyaoRequest, values: Sequence[int], cast_at: str | None, *, keep_yongshen: bool = True
+) -> Document:
+    """Use the drawn lines and actual instant, preserving the caller's calendar and rules."""
+    replay = request.model_dump(mode="json", exclude={"casting", "yongshen"})
+    replay["casting"] = {"method": "lines", "values": list(values)}
+    if replay["time"].get("at") == "now":
+        replay["time"]["at"] = cast_at
+    if keep_yongshen and request.yongshen is not None:
+        replay["yongshen"] = request.yongshen
+    return replay
+
+
 @contextmanager
 def report_data(request: BaziRequest | LiuyaoRequest | Document) -> Iterator[Document]:
     """Keep the draw available until the requested view and save have succeeded."""
@@ -156,13 +190,12 @@ def report_data(request: BaziRequest | LiuyaoRequest | Document) -> Iterator[Doc
     except (ValueError, OSError) as exc:
         if not isinstance(request.casting, RandomCast):
             raise
-        # Preserve clock options and rules, but never ask for another draw.
-        replay = request.model_dump(mode="json", exclude={"casting", "yongshen"})
-        replay["casting"] = {"method": "lines", "values": list(chart.line_values)}
-        if replay["time"].get("at") == "now" and chart.cast_at is not None:
-            replay["time"]["at"] = chart.cast_at.isoformat()
-        if selected is not None:
-            replay["yongshen"] = request.yongshen
+        replay = replay_request(
+            request,
+            chart.line_values,
+            chart.cast_at.isoformat() if chart.cast_at is not None else None,
+            keep_yongshen=selected is not None,
+        )
         if isinstance(exc, QueryError):
             error = exc
         elif isinstance(exc, OSError):

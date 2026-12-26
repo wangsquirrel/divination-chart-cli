@@ -23,6 +23,9 @@ REPORTS: dict[System, type[BirthChartReport | SixLineReport]] = {
 }
 _DESCRIPTIONS = {
     "birth": "出生时间、性别及时间依据",
+    "lunar_date": "指定时区时按东八区历法时间显示。出生时柱见 natal.pillars.hour.ganzhi，流时柱见 flow.pillars.hour.ganzhi。",
+    "start_age": "起运表龄，按年份编号计算。实际交运时刻见 start_at。",
+    "start_offset": "出生到起运的折算间隔，与表龄 start_age 分开读取。",
     "rules": "本盘实际计算规则",
     "natal": "原局四柱、月令、五行、通根与干支关系",
     "flow": "指定时刻的岁运及动态关系",
@@ -47,6 +50,7 @@ _DESCRIPTIONS = {
     "line_type": "老少阴阳",
     "value": "标准爻值或关系参与值",
     "meta": "视图版本、数据来源与可查询章节",
+    "additional_details": "完整报告的部分详情入口。嵌套字段请查 report 结构。",
     "subject_position": "世爻",
     "object_position": "应爻",
     "moving_positions": "明动爻位",
@@ -72,17 +76,30 @@ def _resolve(node: Document, defs: Document) -> Document:
     return node
 
 
-def _project_schema(node: Document, mask: Selection | None, defs: Document) -> Document:
+def _project_schema(node: Document, mask: Selection | None, defs: Document, name: str = "") -> Document:
     if mask is None:
         return node
     spec = _resolve(node, defs)
     if "anyOf" in spec:
-        return spec | {"anyOf": [_project_schema(part, mask, defs) for part in spec["anyOf"]]}
+        return spec | {"anyOf": [_project_schema(part, mask, defs, name) for part in spec["anyOf"]]}
     if spec.get("type") == "array":
-        return spec | {"items": _project_schema(spec["items"], mask, defs)}
+        if "prefixItems" in spec:
+            return spec | {
+                "prefixItems": [_project_schema(item, mask, defs, name) for item in spec["prefixItems"]]
+            }
+        return spec | {"items": _project_schema(spec["items"], mask, defs, name)}
     if spec.get("type") == "null":
         return spec
-    properties = {key: _project_schema(spec["properties"][key], child, defs) for key, child in mask.items()}
+    properties = {
+        key: _project_schema(spec["properties"][key], child, defs, key) for key, child in mask.items()
+    }
+    if spec.get("title") == "PillarDetails":
+        spec = spec | {"description": "单柱摘要，十神以原局日主为参照。完整单柱见 report。"}
+    if spec.get("title") == "BranchRelation" and name in ("month", "day", "back"):
+        direction = {"month": "月建对爻", "day": "日辰对爻", "back": "化爻对本爻"}[name]
+        desc = f"{direction}的作用。生克从作用方读取，“被生”表示作用方受生。"
+        spec = spec | {"description": desc}
+        properties["element"] = properties["element"] | {"description": desc}
     return spec | {
         "properties": properties,
         "required": [k for k in spec.get("required", []) if k in properties],
@@ -153,6 +170,8 @@ def _brief(name: str, node: Document, defs: Document) -> Document:
         result["nullable"] = True
     if "discriminator" in shape:
         result["methods"] = list(shape["discriminator"]["mapping"])
+    if "prefixItems" in shape:
+        result["prefixItems"] = [_brief("", item, defs) for item in shape["prefixItems"]]
     if "anyOf" in shape:
         alternatives = [_resolve(s, defs) for s in shape["anyOf"] if s.get("type") != "null"]
         result["alternatives"] = [s.get("title", s.get("const", s.get("type"))) for s in alternatives]
@@ -174,6 +193,8 @@ def describe(
         for name in path.split("."):
             parent = _unwrap(node, defs)
             if parent.get("type") == "array":
+                if not isinstance(parent.get("items"), dict):
+                    raise QueryError("SECTION_NOT_FOUND", "该数组没有可按名称查询的子字段", path)
                 parent = _unwrap(parent["items"], defs)
             if "anyOf" in parent:
                 choices = [_resolve(opt, defs) for opt in parent["anyOf"]]
@@ -183,11 +204,16 @@ def describe(
             elif name in parent.get("discriminator", {}).get("mapping", {}):
                 node = {"$ref": parent["discriminator"]["mapping"][name]}
             else:
-                raise QueryError("SECTION_NOT_FOUND", "该结构未定义指定字段", path)
+                hint = None
+                if "[" in path:
+                    hint = "查询结构时省略数组下标，如 lines.origin"
+                elif kind == "core":
+                    hint = "完整字段可用 kind=report 查询，CLI 使用 --kind report"
+                raise QueryError("SECTION_NOT_FOUND", "该结构未定义指定字段", path, hint)
     if full:
         return deepcopy(_with_definitions(node, defs))
     shape = _unwrap(node, defs)
-    if shape.get("type") == "array":
+    if shape.get("type") == "array" and isinstance(shape.get("items"), dict):
         shape = _unwrap(shape["items"], defs)
     result = {
         "system": system,
@@ -195,6 +221,8 @@ def describe(
         "path": path or "$",
         **_brief((path or "").split(".")[-1], node, defs),
     }
+    if "methods" in result and path:
+        result["hint"] = f"在路径后加方法名查询字段，如 {path}.{result['methods'][0]}"
     if "anyOf" in shape and not "properties" in shape:
         # Document fields of both the timed and the month/day input branches.
         variants = [_resolve(alt, defs) for alt in shape["anyOf"]]

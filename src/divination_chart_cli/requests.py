@@ -8,7 +8,18 @@ from typing import Annotated, Literal, Self
 
 from divicast.birth_chart import BirthChartRules, DayHourBasis, RelationScope
 from divicast.sixline import SixLineRules
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from .views import QueryError
 
 TIME_FORMAT = (
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})?"
@@ -152,6 +163,16 @@ class LiuyaoRequest(Request):
         default=None, description="element:木 或 origin/hidden/transformed:爻位"
     )
 
+    @field_validator("time", mode="before")
+    @classmethod
+    def select_clock(cls, value: object) -> CastTime | MonthDayInput:
+        # Validate only the supplied form. A bad month/day pair must never request a timestamp.
+        if isinstance(value, (CastTime, MonthDayInput)):
+            return value
+        if isinstance(value, dict) and "month_day" in value:
+            return MonthDayInput.model_validate(value)
+        return CastTime.model_validate(value)
+
     @model_validator(mode="after")
     def check_calendar(self) -> Self:
         partial = isinstance(self.time, MonthDayInput)
@@ -161,6 +182,38 @@ class LiuyaoRequest(Request):
         if partial and isinstance(self.casting, Numbers) and self.casting.add_hour:
             raise ValueError("报数加时需要时柱，不能只提供月日")
         return self
+
+
+def request_error(exc: ValidationError) -> QueryError:
+    """Expose request paths and constraints, never the raw Pydantic input or context."""
+    issue = exc.errors(include_input=False, include_url=False, include_context=False)[0]
+    loc = list(issue["loc"])
+    if loc[:1] == ["request"] and len(loc) > 1:
+        loc.pop(0)
+    if loc[:1] == ["casting"] and len(loc) > 1:
+        loc.pop(1)  # Pydantic inserts the selected discriminator value in the path.
+    if loc and loc[-1] in ("constrained-str", "literal['now']"):
+        loc.pop()
+    field = ".".join(map(str, loc))
+    kind = issue["type"]
+    if kind == "model_type":
+        return QueryError("INVALID_ARGUMENT", "该字段需要 JSON 对象", field or None)
+    if kind in ("union_tag_invalid", "union_tag_not_found"):
+        # union_tag_invalid includes the supplied discriminator even when include_input is false.
+        return QueryError(
+            "MISSING_ARGUMENT" if kind == "union_tag_not_found" else "INVALID_ARGUMENT",
+            "请选择有效的起卦方式",
+            "casting.method",
+            "查看 schema liuyao --kind input --section casting",
+        )
+    if field.startswith("time.month_day") and kind in ("missing", "too_long", "tuple_type"):
+        return QueryError("INVALID_ARGUMENT", "月日记录须为月支、日柱两个值", "time.month_day")
+    if kind in ("missing", "missing_argument", "missing_keyword_only_argument"):
+        return QueryError("MISSING_ARGUMENT", "缺少必填参数", field or None)
+    if field in ("birth.at", "query.target_at", "time.at"):
+        suffix = "" if field == "birth.at" else " 或 now"
+        return QueryError("INVALID_ARGUMENT", f"时间格式应为 YYYY-MM-DDTHH:MM[:SS]{suffix}", field)
+    return QueryError("INVALID_ARGUMENT", issue["msg"], field or None)
 
 
 def parse_time(value: str) -> datetime:

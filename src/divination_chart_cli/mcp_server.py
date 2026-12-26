@@ -5,11 +5,11 @@ from collections.abc import Sequence
 from typing import Any, Literal
 from zoneinfo import ZoneInfoNotFoundError
 
-from pydantic import StrictBool, StrictInt
+from pydantic import StrictBool, StrictInt, ValidationError
 
 from . import __version__
-from .charts import report_data
-from .requests import BaziRequest, LiuyaoRequest
+from .charts import replay_request, report_data
+from .requests import BaziRequest, LiuyaoRequest, RandomCast, request_error
 from .schema import SchemaKind, describe
 from .storage import json_text
 from .views import QueryError, select
@@ -18,12 +18,29 @@ from .views import QueryError, select
 def create_server():
     from fastmcp import FastMCP
     from fastmcp.exceptions import ToolError
+    from fastmcp.exceptions import ValidationError as ToolValidationError
+    from fastmcp.tools import FunctionTool, ToolResult
+
+    class ChartTool(FunctionTool):
+        async def run(self, arguments: dict[str, Any]) -> ToolResult:
+            # FastMCP otherwise logs the original input on validation failures, before
+            # control reaches the tool function. Keep its generated schema and validate once.
+            try:
+                return await super().run(arguments)
+            except (ToolValidationError, ValidationError) as exc:
+                cause = exc if isinstance(exc, ValidationError) else exc.__cause__
+                error = (
+                    request_error(cause)
+                    if isinstance(cause, ValidationError)
+                    else QueryError("INVALID_ARGUMENT", "工具参数无效")
+                )
+                raise ToolError(json_text({"error": error.details()})) from None
 
     server = FastMCP(
         "Divicast CLI",
         version=__version__,
         dereference_schemas=False,
-        instructions="排盘默认返回精简 JSON。需后续查看时用 full=true 保留标准报告，交给 show 读取。不要重复随机起卦。",
+        instructions="默认返回精简 JSON。已知字段可直接用 section。查阅原盘用 full=true 保留完整报告并传给 show。随机卦局部结果可用 replay 复用，勿重摇。",
     )
 
     def run(
@@ -41,29 +58,36 @@ def create_server():
             with report_data(request) as data:
                 result = select(data, full=full, path=section, line=line, listing=listing)
             # MCP structured content has an object at its root, including for scalar selections.
-            return {"path": section, "value": result} if section is not None else result
+            if section is not None:
+                result = {"path": section, "value": result}
+            if (
+                isinstance(request, LiuyaoRequest)
+                and isinstance(request.casting, RandomCast)
+                and (section is not None or line is not None)
+            ):
+                result["replay"] = replay_request(request, data["line_values"], data["calendar"]["cast_at"])
+            return result
         except QueryError as exc:
             raise ToolError(json_text({"error": exc.details()})) from exc
+        except ValidationError as exc:
+            raise ToolError(json_text({"error": request_error(exc).details()})) from None
         except (ValueError, ZoneInfoNotFoundError, OverflowError, ImportError) as exc:
             code = "DEPENDENCY_ERROR" if isinstance(exc, ImportError) else "INVALID_ARGUMENT"
             raise ToolError(json_text({"error": {"code": code, "message": str(exc)}})) from exc
 
-    @server.tool()
     def bazi(request: BaziRequest, full: StrictBool = False, section: str | None = None) -> dict[str, Any]:
         """按出生时间和性别排八字。query 可选时点、大运步数、立春年与启发式分析，full 保留全部已请求字段。"""
         return run(request, full, section=section)
 
-    @server.tool()
     def liuyao(
         request: LiuyaoRequest,
         full: StrictBool = False,
         line: StrictInt | None = None,
         section: str | None = None,
     ) -> dict[str, Any]:
-        """按指定方法排六爻，只有 random 随机起卦。full 返回标准报告，line 可单独取爻位 1–6。"""
+        """按指定方法排六爻，只有 random 随机起卦。full 返回标准报告，line 取爻位 1–6。随机局部结果附 replay，可作为后续 request。"""
         return run(request, full, line, section=section)
 
-    @server.tool()
     def show(
         report: dict[str, Any],
         section: str | None = None,
@@ -73,7 +97,6 @@ def create_server():
         """查阅调用方持有的完整报告 JSON，无文件访问。listing 列章节，line 取单爻，section 返回 path 和 value。"""
         return run(report, False, line, listing, section)
 
-    @server.tool()
     def schema(
         system: Literal["bazi", "liuyao"],
         kind: SchemaKind = "core",
@@ -86,6 +109,8 @@ def create_server():
         except QueryError as exc:
             raise ToolError(json_text({"error": exc.details()})) from exc
 
+    for fn in (bazi, liuyao, show, schema):
+        server.add_tool(ChartTool.from_function(fn))
     return server
 
 

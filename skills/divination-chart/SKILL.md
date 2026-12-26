@@ -29,11 +29,11 @@ divination-chart-cli liuyao --at 2026-07-19T16:30 --lines 6 7 8 9 6 7
 
 1. 先取默认的 Core，核对输入、规则和时间。无时区的显式时间按已归一化的钟面处理，`now` 未指定时区时按北京时间。用户只说“大约”且可能跨日、时辰或交节，保留不确定性。
 2. 需要追问或随机起卦时，首次命令附加 `--save FILE`，使用本次任务独有的新文件名。stdout 仍是 Core，文件为同一次计算的完整报告。不要在共享位置长期保存出生信息。
-3. 读 `meta.available_sections`、`meta.additional_details`。已有文件可用 `show FILE --list`、`show FILE --section natal.shensha`、`show FILE --line 2`。字段含义见 `schema liuyao --section lines`。需要整份报告时才加 `--full`。
+3. `meta.available_sections` 列出已计算章节，`meta.additional_details` 只列部分详情入口。用 `show FILE --list`、`show FILE --section natal.shensha` 或 `show FILE --line 2` 查原盘。查完整字段用 `schema liuyao --kind report --section lines.origin`，查结构时省略数组下标。
 4. 省略的章节可能未请求或已裁剪，`null` 表示未知或不适用，空数组表示没有对应项。缺少新的查询时段须重新发起计算。读取旧盘不得重摇。
 5. 只采用退出码为 0 的 JSON。错误时根据 stderr 的 `error.code`、`field`、`message` 核对输入。若有 `error.replay`，将该对象作为六爻请求复用本次爻值。不要为绕过错误改用随机方式。
 
-使用 MCP 时选择同名工具，`request` 对应 CLI 的 `--input` 请求。远端工具不读取用户本地路径。要继续查阅同一盘时先取 `full=true`，后续把完整对象传给 `show(report=...)`。
+使用 MCP 时，`request` 对应 CLI 的 `--input` 请求。已知所需字段时直接传 `section` 或 `line`。要保存原盘，首次用 `full=true`，由客户端保留完整对象。`show(report=...)` 每次都要传回整份报告，不能传本地路径。随机卦的局部结果附 `replay`，追问时将其作为 `request`，勿重摇或重新取 `now`。
 
 ## 如何回答
 

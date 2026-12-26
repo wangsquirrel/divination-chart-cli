@@ -26,7 +26,7 @@ uv run divination-chart-cli show cast.json --section relations.pairs
 
 | 选择 | 结果 |
 |---|---|
-| 默认 | Core 1.0。保留原报告的字段路径，`meta` 标识盘种、视图版本、来源版本、已计算章节和可查看的额外内容。 |
+| 默认 | Core 1.0。保留原报告的字段路径，`meta` 标识盘种、视图版本和来源版本。`available_sections` 列出已计算章节，`additional_details` 提供部分详情入口。 |
 | `--full` | divicast 标准报告 1.0，保留全部已请求字段和有意义的 null。 |
 | `--section PATH` | 从完整报告里选一个 JSON 值，例如 `natal.shensha`、`'lines[1].origin.fushen'`。数组下标从 0 开始。 |
 | `--line N` | 六爻爻位从 1 开始。返回完整 `line` 和本位实际 `change`。静爻的 `change` 为空。 |
@@ -48,6 +48,8 @@ uv run divination-chart-cli liuyao --at now --coin-counts 3 2 1 0 3 2 --coin-sid
 
 六爻必须明确选择起卦方式。时间用于装盘，只有 `--time-method` 会用时间本身取卦。铜钱计数和标准爻值都从初爻到上爻排列。
 
+随机起卦只取单爻或字段时必须加 `--save FILE`。缺少保存位置会在起卦前返回错误。此规则也适用于 JSON 请求。Core 和完整报告本身包含六个爻值与时间依据，可直接取得。
+
 无时区时，日期时间是已归一化的排盘钟面，`now` 取 UTC+8。指定 `--timezone` 后按 IANA 时区解释无偏移时间，带偏移的输入按瞬间转换。夏令时重复的出生或起卦钟面用 `--fold` 指明，重复的目标时刻用显式 UTC 偏移。真太阳时需安装 `solar-time` 扩展并给出时区和经度。
 
 ```sh
@@ -63,10 +65,11 @@ uv run divination-chart-cli liuyao --help --all
 uv run divination-chart-cli liuyao --help --json
 uv run divination-chart-cli schema bazi --kind input --section rules
 uv run divination-chart-cli schema liuyao --section lines
+uv run divination-chart-cli schema bazi --kind report --section natal.shensha
 uv run divination-chart-cli schema bazi --kind report --full
 ```
 
-帮助介绍如何调用命令。`schema` 默认展示字段概览，模型类型可选 `input`、`core`、`report`。查询数组结构用 `lines.origin`，查询某种起卦输入用 `--kind input --section casting.coin_counts`。完整输入 Schema 描述静态约束，跨参数条件还会在接收请求时校验。
+帮助介绍如何调用命令。`schema` 默认展示 Core 字段概览。完整字段用 `--kind report`，请求参数用 `--kind input`。查询数组结构用 `lines.origin`，读取报告中的值用 `'lines[1].origin'`。查询某种起卦输入用 `--kind input --section casting.coin_counts`。完整输入 Schema 描述静态约束，跨参数条件还会在接收请求时校验。
 
 ## JSON 请求
 
@@ -98,7 +101,9 @@ uv run --extra mcp divination-chart-mcp --transport streamable-http --port 8000
 uv run --extra mcp divination-chart-mcp --transport sse
 ```
 
-ASGI 入口为 `divination_chart_cli.asgi:app`。提供 `bazi`、`liuyao`、`show` 和 `schema` 工具。排盘默认返回 Core，`full=true` 返回标准报告。客户端保留完整对象后可传给 `show(report=...)`，无需服务端文件或缓存。选择单个字段时，MCP 以 `{"path": ..., "value": ...}` 返回，也可用 `line` 查询六爻。详细结构由 `schema` 按需返回。
+ASGI 入口为 `divination_chart_cli.asgi:app`。提供 `bazi`、`liuyao`、`show` 和 `schema` 工具。排盘默认返回 Core，`full=true` 返回标准报告。客户端保留完整对象后可传给 `show(report=...)`，每次查阅需回传完整报告。服务端不保存盘面或读取客户端路径。
+
+只查一项时，可在排盘请求中直接指定 `section`，返回 `{"path": ..., "value": ...}`，或用 `line` 查询六爻。随机起卦的这两种局部结果额外包含 `replay`，将它传给 `liuyao` 的 `request` 即可按原时刻和爻值继续查询。要保留完整的铜钱或蓍草来源记录，请首次请求完整报告。
 
 ## Skill 与验证
 

@@ -9,6 +9,8 @@ import pytest
 pytest.importorskip("fastmcp")
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
 from divination_chart_cli.cli import _invoke
 from divination_chart_cli.mcp_server import create_server
@@ -154,5 +156,109 @@ def test_mcp_preserves_random_draw_when_requested_line_is_static(monkeypatch):
             result = await client.call_tool("liuyao", {"request": replay})
             assert result.structured_content["line_values"] == [7] * 6
             assert result.structured_content["calendar"]["cast_at"] == replay["time"]["at"]
+
+    asyncio.run(verify())
+
+
+def test_stdio_validation_keeps_input_out_of_client_errors_and_server_logs(tmp_path):
+    log = tmp_path / "stderr.log"
+    birth = {"at": "1999-12-31T23:59", "timezone": "Asia/Shanghai"}
+    private = ("1999-12-31", "Asia/Shanghai", "116.45", "female", "input_value", "private-method")
+
+    async def verify():
+        params = StdioServerParameters(
+            command=sys.executable, args=["-B", "-m", "divination_chart_cli.mcp_server"]
+        )
+        with log.open("w") as stderr:
+            async with (
+                stdio_client(params, errlog=stderr) as (reader, writer),
+                ClientSession(reader, writer) as client,
+            ):
+                await client.initialize()
+                for name, request, field in [
+                    ("bazi", {"birth": {**birth, "longitude": 116.45}}, "birth.gender"),
+                    (
+                        "bazi",
+                        {"birth": {**birth, "gender": "female", "day_hour_basis": "apparent_solar"}},
+                        "birth",
+                    ),
+                    (
+                        "liuyao",
+                        {"time": {"at": "now"}, "casting": {"method": "private-method"}},
+                        "casting.method",
+                    ),
+                ]:
+                    failed = await client.call_tool(name, {"request": request})
+                    assert failed.isError
+                    assert not any(value in failed.model_dump_json() for value in private)
+                    assert json.loads(failed.content[0].text)["error"]["field"] == field
+
+    asyncio.run(verify())
+    assert not any(value in log.read_text() for value in private)
+
+
+def test_mcp_schema_and_error_paths():
+    async def verify():
+        async with Client(create_server()) as client:
+            for system, kind, path in [
+                ("liuyao", "input", "time.month_day"),
+                ("liuyao", "core", "calendar.kongwang"),
+                ("bazi", "report", "luck.major_cycles.year_range"),
+            ]:
+                info = await client.call_tool("schema", {"system": system, "kind": kind, "section": path})
+                assert len(info.structured_content["prefixItems"]) == 2
+            failed = await client.call_tool(
+                "bazi",
+                {
+                    "request": {
+                        "birth": {"at": "1995-06-02T15:00", "gender": "male", "timezone": "America/New_York"},
+                        "query": {"target_at": "2024-11-03T01:30"},
+                    }
+                },
+                raise_on_error=False,
+            )
+            error = json.loads(failed.content[0].text)["error"]
+            assert error["field"] == "query.target_at" and "偏移" in error["hint"]
+            failed = await client.call_tool(
+                "liuyao",
+                {
+                    "request": {
+                        "time": {"month_day": ["卯", "甲辰", "乙丑"]},
+                        "casting": {"method": "hexagram", "origin": "屯"},
+                    }
+                },
+                raise_on_error=False,
+            )
+            assert json.loads(failed.content[0].text)["error"]["field"] == "time.month_day"
+
+    asyncio.run(verify())
+
+
+def test_mcp_random_section_and_line_replay_without_another_draw():
+    async def verify():
+        async with Client(create_server()) as client:
+            for time, kind, selection in [
+                ({"at": "now", "timezone": "America/New_York"}, "coins", {"section": "origin.full_name"}),
+                ({"month_day": ["卯", "丙辰"]}, "yarrow", {"line": 2}),
+            ]:
+                request = {
+                    "casting": {"method": "random", "kind": kind},
+                    "time": time,
+                    "rules": {"day_rollover": "00:00"},
+                    "yongshen": "origin:2",
+                }
+                first = await client.call_tool("liuyao", {"request": request, **selection})
+                fragment = dict(first.structured_content)
+                replay = fragment.pop("replay")
+                assert replay["casting"]["method"] == "lines" and len(replay["casting"]["values"]) == 6
+                assert replay["rules"]["day_rollover"] == "00:00"
+                assert replay["yongshen"] == "origin:2"
+                if "at" in time:
+                    assert replay["time"]["at"] != "now"
+                    assert replay["time"]["timezone"] == time["timezone"]
+                else:
+                    assert replay["time"] == time
+                second = await client.call_tool("liuyao", {"request": replay, **selection})
+                assert second.structured_content == fragment
 
     asyncio.run(verify())

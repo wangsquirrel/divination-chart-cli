@@ -188,6 +188,8 @@ def test_failure_channels_and_no_implicit_draw(monkeypatch, capsys):
         "liuyao --at now --random coins --random yarrow",
         "liuyao --at now --random coins --origin 乾",
         "liuyao --at now --random coins --line 1 --full",
+        "liuyao --at now --random coins --line 1",
+        "liuyao --at now --random coins --section origin.full_name",
         "liuyao --at now --random coins --coin-side back",
         "liuyao --at now --random coins --numbers 1 2",
     ],
@@ -216,12 +218,30 @@ def test_saved_schema_and_cli_choices_are_discoverable():
     assert describe("liuyao", "report", "rules")["fields"]["day_rollover"]["default"] == "23:00"
 
 
-def test_random_failed_section_can_be_replayed_with_actual_instant():
+def test_schema_help_and_section_discovery():
+    help_info = json.loads(cli._invoke(["schema", "--help", "--json"]))
+    for example in help_info["examples"]:
+        assert json.loads(cli._invoke(example.split()[1:]))
+    assert "natal.pillars.month" in cli._invoke(["schema", "--help", "section"])
+    assert describe("bazi", "core", "natal.pillars.month")["fields"]
+    with pytest.raises(QueryError) as error:
+        describe("bazi", "core", "natal.shensha")
+    assert "--kind report" in error.value.hint
+    with pytest.raises(QueryError) as error:
+        describe("liuyao", "core", "lines[0].origin")
+    assert "lines.origin" in error.value.hint
+    assert "casting." in describe("liuyao", "input", "casting")["hint"]
+    assert "--save" in cli._invoke(["liuyao", "--help", "random"])
+
+
+def test_random_failed_section_can_be_replayed_with_actual_instant(tmp_path):
+    path = tmp_path / "cast.json"
     failure = run(
         "liuyao --at now --timezone Asia/Shanghai --random coins --day-rollover 00:00 "
-        "--yongshen origin:2 --section changes[6]"
+        f"--yongshen origin:2 --section changes[6] --save {path}"
     )
     assert failure.returncode == 2 and failure.stdout == ""
+    assert not path.exists()
     error = json.loads(failure.stderr)["error"]
     assert error["code"] == "SECTION_NOT_FOUND"
     request = error["replay"]
@@ -232,6 +252,53 @@ def test_random_failed_section_can_be_replayed_with_actual_instant():
     assert replayed["line_values"] == request["casting"]["values"]
     assert replayed["rules"]["day_rollover"] == "00:00"
     assert "yongshen" in replayed
+
+
+def test_random_partial_json_input_requires_save_and_keeps_same_cast(tmp_path):
+    request = json.dumps({"time": {"at": "now"}, "casting": {"method": "random", "kind": "yarrow"}})
+    args = "liuyao --input - --line 3"
+    failure = run(args, request)
+    assert failure.returncode == 2 and not failure.stdout
+    error = json.loads(failure.stderr)["error"]
+    assert error["field"] == "save" and "replay" not in error
+    path = tmp_path / "chart.json"
+    result = success(f"{args} --save {path}", request)
+    assert result == success(f"show {path} --line 3")
+    assert read_document(str(path))["casting"]["input_format"] == "random_yarrow"
+
+
+@pytest.mark.parametrize(
+    "time,field",
+    [
+        ({"month_day": ["卯", "甲辰", "乙丑"]}, "time.month_day"),
+        ({"month_day": ["卯"]}, "time.month_day"),
+        ({"at": "bad time"}, "time.at"),
+    ],
+)
+def test_json_errors_use_the_supplied_clock(time, field):
+    data = {"time": time, "casting": {"method": "hexagram", "origin": "屯"}}
+    result = run("liuyao --input -", json.dumps(data))
+    assert result.returncode == 2
+    error = json.loads(result.stderr)["error"]
+    assert error["field"] == field and error["code"] == "INVALID_ARGUMENT"
+    assert "function-after" not in result.stderr
+
+
+def test_ambiguous_target_needs_offset_not_birth_fold():
+    args = BIRTH + " --timezone America/New_York --at 2024-11-03T01:30"
+    error = json.loads(run(args).stderr)["error"]
+    assert error["field"] == "query.target_at" and error["code"] == "AMBIGUOUS_LOCAL_TIME"
+    assert "偏移" in error["hint"] and "fold" not in str(error)
+    for offset, instant in [("-04:00", "05:30"), ("-05:00", "06:30")]:
+        assert (
+            success(f"{args}{offset} --section flow.time_context.instant_utc") == f"2024-11-03T{instant}:00Z"
+        )
+    for cmd, field in [
+        ("bazi --birth 2024-11-03T01:30 --gender male", "birth.at"),
+        ("liuyao --at 2024-11-03T01:30 --origin 乾", "time.at"),
+    ]:
+        error = json.loads(run(f"{cmd} --timezone America/New_York").stderr)["error"]
+        assert error["field"] == field and "--fold" in error["hint"]
 
 
 def test_failed_save_after_random_keeps_month_day(tmp_path):

@@ -24,6 +24,8 @@ divination-chart-cli show birth.json --section flow.major_cycle
 
 - 默认零点换日，子初换日传 `--day-rollover 23:00`。选择起运、命宫等取法前先查对应选项的帮助，不推测用户流派。
 - 真太阳时用 `--timezone Asia/Shanghai --longitude 116.4074 --day-hour-basis apparent_solar`，需要 solar-time 扩展。年月柱按东八区交节瞬间判断，真太阳时影响日、时柱。
+- 指定时区时，`birth.lunar_date` 中的时辰按东八区历法时间显示。排盘时柱取 `natal.pillars.hour.ganzhi`，可对照 `birth.time_context.pillar_clock` 核实。
+- `luck.start.start_age` 是按年份编号计算的表龄，`start_offset` 是起运折算间隔。实际起运时刻看 `luck.start.start_at`。
 - 夏令时重复的出生时刻用 `--fold 0` 或 `--fold 1`，不清楚时询问。目标时间有歧义时给出偏移，如 `2024-11-03T01:30:00-04:00`。
 
 ## 读取与解释

@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from . import __version__
 from .charts import report_data
 from .options import COMMANDS, format_help, help_data, parser
-from .requests import BaziRequest, LiuyaoRequest
+from .requests import BaziRequest, LiuyaoRequest, RandomCast, request_error
 from .schema import describe
 from .storage import json_text, read_document, save_report
 from .views import Document, QueryError, select
@@ -114,6 +114,18 @@ def _run(cmd: str, args: Document) -> str:
     else:
         model = BaziRequest if cmd == "bazi" else LiuyaoRequest
         request = model.model_validate(_request(cmd, args))
+        if (
+            isinstance(request, LiuyaoRequest)
+            and isinstance(request.casting, RandomCast)
+            and ("section" in opts or "line" in opts)
+            and filename is None
+        ):
+            raise QueryError(
+                "MISSING_ARGUMENT",
+                "随机起卦只取局部结果时须保存原盘，尚未起卦",
+                "save",
+                "加 --save FILE，或去掉 --section / --line 取得包含六值和时间的盘面",
+            )
     with report_data(request) as data:
         view = select(
             data,
@@ -166,13 +178,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except QueryError as exc:
         error = exc
     except ValidationError as exc:
-        issue = exc.errors(include_input=False, include_url=False)[0]
-        path = ".".join(str(p) for p in issue["loc"])
-        error = QueryError(
-            "MISSING_ARGUMENT" if issue["type"] == "missing" else "INVALID_ARGUMENT",
-            issue["msg"],
-            path or None,
-        )
+        error = request_error(exc)
     except (ValueError, ZoneInfoNotFoundError, OverflowError) as exc:
         error = QueryError("INVALID_ARGUMENT", str(exc))
     except (OSError, ImportError) as exc:

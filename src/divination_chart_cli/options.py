@@ -34,10 +34,11 @@ EXAMPLES = {
         "liuyao --at 2026-07-19T16:30 --coin-counts 3 2 1 0 3 2 --coin-side text",
         "liuyao --month-day 卯 丙辰 --origin 遁 --variant 同人",
     ],
-    "show": ["show chart.json --list", "show chart.json --section natal.shensha", "show chart.json --line 2"],
+    "show": ["show chart.json --list", "show birth.json --section natal.shensha", "show chart.json --line 2"],
     "schema": [
         "schema bazi --kind input",
         "schema liuyao --section lines",
+        "schema bazi --kind report --section natal.shensha",
         "schema bazi --kind report --full",
     ],
 }
@@ -55,7 +56,7 @@ NOTES = {
         "--moving 和 --variant 互斥，均需 --origin。时间起卦须指定 --at。",
     ],
     "show": ["FILE 为完整报告，- 读 stdin。仅查看已经计算的章节。"],
-    "schema": ["默认列字段概览。--section 使用字段路径，如 natal.pillars.month。"],
+    "schema": ["默认查 Core。查完整报告用 --kind report。数组省略下标，如 lines.origin。"],
 }
 _RULES = {
     "day_rollover": "日柱换日时刻 00:00 | 23:00",
@@ -131,7 +132,7 @@ _DETAILS = {
     "lines": "恰好六个整数。6 老阴动、7 少阳静、8 少阴静、9 老阳动。",
     "coin_counts": "初爻到上爻，必须声明计数面。字面数 3 2 1 0 3 2 等价于爻值 6 7 8 9 6 7。",
     "origin": "简体短名或全名。单独指定为静卦，--moving 明动位置从 1 开始。",
-    "random": "只在明确请求时使用。后续请复用存档或原始时间和 line_values。",
+    "random": "明确请求时才使用。只取 --line 或 --section 须加 --save，追问时复用原盘。",
     "time_method": "使用 --at 取数起卦，不能和月日记录或外部四柱组合。",
     "numbers": "前两数定上下卦，和定动位。第三数单独定动位，与 --add-hour 互斥。",
     "add_hour": "只配合两数起卦，须有时柱。",
@@ -140,7 +141,7 @@ _DETAILS = {
     "yongshen": "element:木 或 origin:3、transformed:1、hidden:2。爻位从 1 起，化爻或伏神必须实际存在。",
     "input": "只接受请求 JSON，不接受报告。可以搭配输出选项。请求格式见 schema <盘种> --kind input。",
     "save": "保存本次完整标准报告，不覆盖已有文件，不向 stdout 混入路径提示。",
-    "section": "支持点号和从 0 开始的数组下标，如 lines[1].origin。不会计算额外章节。",
+    "section": "查询完整报告，数组下标从 0 开始，如 lines[1].origin。不会计算额外章节。",
     "analysis": "不影响排盘事实。评分是可选参考，格局是本库规则筛选出的候选。",
     "coin_side": "只与 --coin-counts 一起使用。未知计数面时先核对原始记录。",
     "moving": "需 --origin，与 --variant 互斥。初爻为 1，上爻为 6。",
@@ -221,12 +222,15 @@ def parser(command: str) -> Parser:
             help="时间起卦 meihua | gregorian",
         )
         g.add_argument(
-            "--random", choices=["coins", "yarrow"], metavar="method", help="随机起卦 coins | yarrow"
+            "--random",
+            choices=["coins", "yarrow"],
+            metavar="method",
+            help="随机起卦 coins | yarrow，局部查询需 --save",
         )
         g.add_argument("--yongshen", metavar="selector", help="显式取用，如 origin:3、hidden:2")
     elif command == "show":
         p.add_argument("file", nargs="?", metavar="FILE", help="标准报告文件，- 读 stdin")
-        p.add_argument("--list", action="store_true", help="列出实际章节与未展开的详情")
+        p.add_argument("--list", action="store_true", help="列出已计算章节和部分详情入口")
     elif command == "schema":
         p.add_argument(
             "system", nargs="?", choices=["bazi", "liuyao"], metavar="SYSTEM", help="bazi | liuyao"
@@ -262,7 +266,9 @@ def parser(command: str) -> Parser:
             action="store_true",
             help="完整 JSON Schema" if command == "schema" else "完整标准报告，默认精简",
         )
-        example_path = "relations.pairs" if command == "liuyao" else "natal.shensha"
+        example_path = {"liuyao": "relations.pairs", "schema": "natal.pillars.month"}.get(
+            command, "natal.shensha"
+        )
         output.add_argument("--section", metavar="path", help=f"选择字段或章节，如 {example_path}")
         if command in ("liuyao", "show"):
             output.add_argument(
@@ -330,7 +336,9 @@ def help_data(p: Parser, command: str, topic: str = "", expanded: bool = False) 
                 if command == "schema" and key == "full":
                     spec["note"] = "返回所选模型或字段的 JSON Schema。"
                 if command == "schema" and key == "section":
-                    spec["note"] = "使用点号分隔字段名。数组直接接子字段，如 lines.origin。"
+                    spec["note"] = (
+                        "数组直接接子字段，如 lines.origin。查起卦输入用 --kind input --section casting.coin_counts。"
+                    )
                 if command == "liuyao" and key == "timezone":
                     spec["note"] = "例如 Asia/Shanghai。按 UTC+8 瞬间判交节。"
             options.append(spec)
@@ -346,6 +354,7 @@ def help_data(p: Parser, command: str, topic: str = "", expanded: bool = False) 
             {"one_of": ["--at", "--month-day"], "unless": "--input"},
             {"together": ["--coin-counts", "--coin-side"]},
             {"mutually_exclusive": ["--variant", "--moving"]},
+            {"if": "--random", "with_any": ["--section", "--line"], "requires": ["--save"]},
         ]
     elif command == "bazi" and not topic:
         info["requirements"] = [
