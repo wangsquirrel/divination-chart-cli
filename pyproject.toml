@@ -4,22 +4,27 @@ build-backend = "uv_build"
 
 [project]
 name = "divination-chart-cli"
-version = "0.2.0"
-description = "Agent-friendly JSON CLI for divicast six-line and Bazi charts"
+version = "0.3.0"
+description = "BaZi and Liuyao chart queries for agents via CLI and optional MCP"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
-    "divicast>=0.2.4,<0.3.0",
+    "divicast>=0.3.0,<0.4.0",
+    "pydantic>=2.11.9,<3",
+    "jsonschema>=4.25,<5",
 ]
+
+[project.optional-dependencies]
+mcp = ["fastmcp>=3.2.4,<4", "mcp>=1.27,<2"]
+solar-time = ["divicast[solar-time]>=0.3.0,<0.4.0"]
 
 [project.scripts]
 divination-chart-cli = "divination_chart_cli.cli:main"
+divination-chart-mcp = "divination_chart_cli.mcp_server:main"
 
 [dependency-groups]
-dev = [
-    "pytest>=8.0",
-]
+dev = ["pytest>=8.0"]
 
 [tool.pytest.ini_options]
 addopts = "-q"
@@ -27,3 +32,6 @@ testpaths = ["tests"]
 
 [tool.uv]
 package = true
+
+[tool.ruff]
+line-length = 110

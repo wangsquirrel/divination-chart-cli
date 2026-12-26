@@ -1,95 +1,40 @@
 ---
 name: divination-chart
-description: Use divination-chart-cli to generate and interpret Chinese metaphysical charts, currently Liuyao (六爻) and Bazi (八字), from user-provided dates, times, gender, coin counts, or existing chart JSON. Use when asked to 排卦、起卦、摇卦、解卦、断卦、六爻占卜、排八字、看八字、命盘分析、流年大运, or interpret divination-chart-cli output. Route to the matching chart workflow and do not use for unrelated I Ching translation.
+description: 使用 Divicast CLI 或 MCP 排八字、查原局大运流年、起六爻、核对铜钱记录、读取已有盘面 JSON，并按用户问题解读。适用于排盘、解盘、起卦、解卦和复核已有结果。
 ---
 
-# 排盘与解盘
+# 用 Divicast 获取盘面
 
-调用远端 `divination-chart-cli` 获得机器可读盘面，再加载对应盘种的参考文件循证解读。把传统术数表述为文化与反思性视角，不把推断包装成确定事实。
+先判断用户要排新盘、查看已有盘面，还是补算另一个时期。已有完整报告时先复用。只追问会影响结果且缺失的输入。
 
-六爻新参数要求 CLI `0.2.0` 或更高版本，底层由 CLI 从 PyPI 安装 `divicast>=0.2.4,<0.3.0`，无需相邻源码目录。首次调用 CLI 或参数不识别时先检查同一调用来源的 `--version`／`--help`。已知远端升级但仍命中旧缓存时，可用 `uvx --refresh-package divination-chart-cli --from git+https://github.com/wangsquirrel/divination-chart-cli divination-chart-cli --version` 刷新一次；仍不兼容则报告具体版本问题，不能改用错误输入口径。
+| 任务 | 命令 | 按需参考 |
+|---|---|---|
+| 出生信息、原局、大运、流年 | `bazi` | [八字](references/bazi.md) |
+| 铜钱、爻值、卦名、古例、起卦 | `liuyao` | [六爻](references/liuyao.md) |
+| 已有报告、单爻或字段 | `show` | 按盘种查字段说明 |
+| 确认请求、视图或字段 | `schema` | `--kind input`、`core` 或 `report` |
 
-在 CLI 仓库根目录开发或验证当前修改时，用 `uv run divination-chart-cli ...` 或 `uvx --from . divination-chart-cli ...`；安装后的独立 Skill 使用下文的远端命令。不要把未推送的本地修改当成远端已经可用。
+## 调用
 
-## 选择盘种
+本指南对应 `divination-chart-cli` 0.3.x 和 `divicast` 0.3.x。首次使用先检查 `divination-chart-cli --version`。仓库内开发使用 `uv run divination-chart-cli`。独立安装可用 `uvx --from git+https://github.com/wangsquirrel/divination-chart-cli@<ref> divination-chart-cli`，将 `<ref>` 换成安装本 Skill 的同一提交或标签。版本不符时说明问题，勿猜测旧参数含义。
 
-| 用户意图 | CLI 子命令 | 必须读取 |
-| --- | --- | --- |
-| 六爻、起卦、摇卦、问具体事情 | `liuyao` | [六爻字段](references/liuyao-chart-fields.md)和[六爻解读](references/liuyao-interpretation.md) |
-| 八字、命盘、大运、流年、出生信息分析 | `bazi` | [八字字段](references/bazi-chart-fields.md)和[八字解读](references/bazi-interpretation.md) |
-
-用户意图不明确时先确认盘种。用户要求的盘种尚未被 CLI 支持时，明确说明，不得用另一盘种冒充。新增 CLI 盘种时，在此表增加一行并提供独立字段与解读 reference。
-
-## 通用流程
-
-1. 收集所选盘种的必需输入，只追问缺失且无法安全推断的字段。
-2. 使用已明确排盘口径的时间。六爻分秒和节气基准见下文；工具不转换时区、地点或真太阳时。
-3. 运行对应命令，只把成功命令的 stdout 当作盘面 JSON。
-4. 校验 JSON 具有该盘种 reference 所列的核心字段。失败时报告具体错误，不得补造盘面。
-5. 先列盘面事实，再做传统规则推断，最后给出现实建议。
-6. 默认不粘贴整份 JSON；用户要求原始盘面时再附上。
-
-## 六爻工作流
-
-提炼一个具体问题、对象和关注时段。使用《增删卜易》纳甲框架，先读取六爻字段和解读规则；问应期时另读[应期规则](references/liuyao-timing.md)，核实出处、术语或流派分歧时读[来源索引](references/liuyao-source-map.md)。书中不同作者的意见不能合并为无条件定律。
-
-用户给出摇卦记录时，核对恰好六次、从初爻到上爻，并确认记录的含义：
-
-- 已知阴阳动静或标准爻值：用 `--lines`，`6=老阴动、7=少阳静、8=少阴静、9=老阳动`。
-- 传统铜钱字面／背面枚数：用 `--coin-counts`，并指定 `--coin-side text`／`back`。字面枚数 `0/1/2/3` 对应 `9/8/7/6`；不要猜现代硬币哪面是字面。
-- 明确来自旧版 CLI 的 0–3 编码或 `yaogua`：才用 `--yaogua`，保留 `0老阴、1少阳、2少阴、3老阳`；这不是传统字面枚数。未知来源的 0–3 记录先核对，不能自动翻转。
-
-三种输入互斥。同一问题默认复用已起的卦，不为获得喜欢的结论重新摇卦；这是本 Skill 的复现约定，不冒称经典禁止复占。未给记录但明确要求起卦时，省略三种输入参数，让工具模拟三枚硬币。
-
-起卦时间用实际时钟或用户提供的原始时间，不能照抄示例日期。六爻支持分秒，默认 0；默认日界为 **23:00**，按节气交接换月、立春换年。用户明确采用晚子时日柱仍属当天的 Tyme 流派 2 时，传 `--zi-hour lunar_sect2_day_same`，0 点换日；不要用移动时间一小时来模拟另一日界。按输出 `calendar` 核对实际口径。节气基准为 UTC+08:00；非北京时间先明确口径，需要北京时间时先转换，再传无时区时间。工具不实现当地节气或真太阳时校正。仅知整点范围且可能跨交节时，保留两种时间可能性，不能补造分秒后给唯一月建。
-
-```bash
-uvx --from git+https://github.com/wangsquirrel/divination-chart-cli \
-  divination-chart-cli liuyao \
-  --year 2026 --month 7 --day 19 --hour 16 --minute 30 --second 0
+```sh
+divination-chart-cli bazi --birth 1990-08-15T14:30 --gender male --at now
+divination-chart-cli liuyao --at 2026-07-19T16:30 --lines 6 7 8 9 6 7
 ```
 
-若用户给出标准爻值，追加：
+不确定参数时查 `bazi --help` 或 `liuyao --help`。单查一个参数用 `bazi --help luck-start-method`，枚举详情用 `--help --all`，机器读取用 `--help --json`。
 
-```bash
---lines 6 7 8 9 6 7
-```
+## 按需取数
 
-等价的传统字面计数是 `--coin-counts 3 2 1 0 3 2 --coin-side text`。此接口要求底层 `divicast>=0.2.4`。如果环境依赖未就绪或不认识新参数，应报告具体版本问题，不得降级为把字面枚数直接交给 `--yaogua`；不得补造盘面。
+1. 先取默认的 Core，核对输入、规则和时间。无时区的显式时间按已归一化的钟面处理，`now` 未指定时区时按北京时间。用户只说“大约”且可能跨日、时辰或交节，保留不确定性。
+2. 需要追问或随机起卦时，首次命令附加 `--save FILE`，使用本次任务独有的新文件名。stdout 仍是 Core，文件为同一次计算的完整报告。不要在共享位置长期保存出生信息。
+3. 读 `meta.available_sections`、`meta.additional_details`。已有文件可用 `show FILE --list`、`show FILE --section natal.shensha`、`show FILE --line 2`。字段含义见 `schema liuyao --section lines`。需要整份报告时才加 `--full`。
+4. 省略的章节可能未请求或已裁剪，`null` 表示未知或不适用，空数组表示没有对应项。缺少新的查询时段须重新发起计算。读取旧盘不得重摇。
+5. 只采用退出码为 0 的 JSON。错误时根据 stderr 的 `error.code`、`field`、`message` 核对输入。不要为绕过错误改用随机方式。
 
-用户已提供完整六爻 JSON 时跳过命令，核对 `time`、可用的 `casting`／`calendar` 和阴阳动静；旧 JSON 没有新增字段时按六爻字段文件处理。只对 `origin.is_changed=true` 解释实际变爻。静爻可能暗动，须结合月日判定，但暗动不产生 `variant` 变爻。
+使用 MCP 时选择同名工具，`request` 对应 CLI 的 `--input` 请求。远端工具不读取用户本地路径。要继续查阅同一盘时先取 `full=true`，后续把完整对象传给 `show(report=...)`。
 
-六爻回答采用：
+## 如何回答
 
-1. **排盘摘要**：问题、时间、起卦方式、本卦 → 变卦、世应、动爻。
-2. **取用与证据**：列明用神候选、主用及理由；两现或不现时保留未排除的解释，列出 3-6 条带 JSON 字段路径的证据。
-3. **综合解读**：按月日、空破、明暗动、原忌、动变的适用条件解释推动与阻碍，包含反证；推断要同时给字段依据和规则依据。
-4. **结论与建议**：倾向性判断、现实行动和不确定性。
-
-## 八字工作流
-
-收集公历出生年月日时和性别。`--gender` 中 `0=女`、`1=男`。用户询问当前或指定时期时，提供完整的四个 `--now-*` 参数；省略时 CLI 使用执行时系统时间。
-
-```bash
-uvx --from git+https://github.com/wangsquirrel/divination-chart-cli \
-  divination-chart-cli bazi \
-  --birth-year 1990 --birth-month 8 --birth-day 15 --birth-hour 14 \
-  --gender 1 \
-  --now-year 2026 --now-month 7 --now-day 19 --now-hour 16
-```
-
-用户已提供完整八字 JSON 时跳过命令。先核对 `personal_info` 的出生时间和性别，再解读，防止输入错误导致整盘错位。把 `heuristic_analysis` 明确视为库的启发式计算结果，结合四柱原始字段说明，不能直接复述为定论。
-
-八字回答采用：
-
-1. **命盘摘要**：出生信息、四柱、日主和当前大运/目标流年。
-2. **结构证据**：月令、通根、十神、五行、干支关系及对应 JSON 字段。
-3. **主题解读**：围绕用户问题分析优势、张力、阶段变化和触发条件。
-4. **建议与边界**：现实可执行建议、不同流派可能的分歧和不确定性。
-
-## 解释边界
-
-- 工具不提供《周易》卦辞、爻辞。不要伪造或凭记忆引用；用户明确要求经典文本时另行核实来源，并与纳甲六爻分析分开。
-- 不得声称排盘能保证事件、性格、健康、婚姻或财富结果。
-- 涉及医疗、法律、财务、安全等高风险决定时，只提供文化与反思性解读，并建议以专业意见和现实证据为准。
-- 避免恐吓性断语、宿命论、歧视性性别推断和无法验证的精确承诺。
+按用户问题选择关键盘面事实，说明推断依据与不确定性。区分原始记录、库计算的关系和自己的解释。默认无需评分或固定的解读流派。无需粘贴整份 JSON，也不要把术数推断表述为确定事实。

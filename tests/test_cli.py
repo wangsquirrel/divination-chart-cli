@@ -1,246 +1,215 @@
-from __future__ import annotations
+"""The process contract, including machine-readable help and offline report reads."""
 
 import json
+import os
 import subprocess
 import sys
-import tomllib
-from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
-from divination_chart_cli import cli
+from divination_chart_cli import __version__, cli
+from divination_chart_cli.schema import describe
+from divination_chart_cli.storage import read_document
+from divination_chart_cli.views import QueryError
 
-
-LIUYAO_ARGS = [
-    "liuyao",
-    "--year",
-    "2024",
-    "--month",
-    "1",
-    "--day",
-    "1",
-    "--hour",
-    "12",
-    "--yaogua",
-    "0",
-    "1",
-    "2",
-    "3",
-    "0",
-    "1",
-]
+BIRTH = "bazi --birth 1990-08-15T14:00 --gender male"
+CAST = "liuyao --month-day 卯 丙辰 --origin 遁 --variant 同人"
 
 
-def test_liuyao_writes_only_json_to_stdout(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "generate_liuyao", lambda **kwargs: {"盘": kwargs})
-
-    assert cli.main(LIUYAO_ARGS) == 0
-
-    captured = capsys.readouterr()
-    output = json.loads(captured.out)
-    assert output["盘"]["yaogua"] == [0, 1, 2, 3, 0, 1]
-    assert captured.err == ""
-
-
-def test_bazi_accepts_midnight_target_time(monkeypatch, capsys):
-    monkeypatch.setattr(
-        cli,
-        "generate_bazi",
-        lambda **kwargs: {"target": kwargs["target_time"].isoformat()},
-    )
-
-    cli.main(
-        [
-            "bazi",
-            "--birth-year",
-            "1990",
-            "--birth-month",
-            "8",
-            "--birth-day",
-            "15",
-            "--birth-hour",
-            "14",
-            "--gender",
-            "1",
-            "--now-year",
-            "2026",
-            "--now-month",
-            "7",
-            "--now-day",
-            "19",
-            "--now-hour",
-            "0",
-        ]
-    )
-
-    assert json.loads(capsys.readouterr().out)["target"] == "2026-07-19T00:00:00"
-
-
-def test_bazi_rejects_partial_target_time():
-    with pytest.raises(SystemExit) as error:
-        cli.main(
-            [
-                "bazi",
-                "--birth-year",
-                "1990",
-                "--birth-month",
-                "8",
-                "--birth-day",
-                "15",
-                "--birth-hour",
-                "14",
-                "--gender",
-                "1",
-                "--now-year",
-                "2026",
-            ]
-        )
-
-    assert error.value.code == 2
-
-
-def test_invalid_calendar_date_is_reported_as_usage_error():
-    with pytest.raises(SystemExit) as error:
-        cli.main(
-            [
-                "liuyao",
-                "--year",
-                "2024",
-                "--month",
-                "2",
-                "--day",
-                "31",
-                "--hour",
-                "12",
-            ]
-        )
-
-    assert error.value.code == 2
-
-
-def test_liuyao_help_documents_explicit_input_protocols(capsys):
-    with pytest.raises(SystemExit) as error:
-        cli.main(["liuyao", "--help"])
-
-    assert error.value.code == 0
-    help_text = capsys.readouterr().out
-    assert all(
-        option in help_text
-        for option in (
-            "--lines",
-            "--coin-counts",
-            "--coin-side",
-            "--minute",
-            "--second",
-        )
-    )
-
-
-def run_cli(*args):
+def run(command, stdin=None):
     return subprocess.run(
-        [sys.executable, "-m", "divination_chart_cli.cli", *args],
-        cwd=Path(__file__).resolve().parents[1],
-        text=True,
-        encoding="utf-8",
+        [sys.executable, "-B", "-m", "divination_chart_cli.cli", *command.split()],
         capture_output=True,
+        text=True,
+        input=stdin,
         check=False,
     )
 
 
-def test_real_cli_version_matches_project_release():
-    project_file = Path(__file__).resolve().parents[1] / "pyproject.toml"
-    expected = tomllib.loads(project_file.read_text(encoding="utf-8"))["project"][
-        "version"
-    ]
-    result = run_cli("--version")
-    assert result.returncode == 0
-    assert result.stdout.strip() == expected
-    assert result.stderr == ""
-
-
-DATE_ARGS = ["--year", "2026", "--month", "2", "--day", "4", "--hour", "4"]
-
-
-@pytest.mark.parametrize("command", ["liuyao", "sixline"])
-def test_real_cli_precise_coin_cast_is_one_json_document(command):
-    result = run_cli(
-        command,
-        *DATE_ARGS,
-        "--minute",
-        "30",
-        "--second",
-        "12",
-        "--coin-counts",
-        *(["3"] * 6),
-        "--coin-side",
-        "text",
-    )
+def success(command, stdin=None):
+    result = run(command, stdin)
     assert result.returncode == 0, result.stderr
-    output = json.loads(result.stdout)
-    assert result.stderr == ""
-    assert len(result.stdout.splitlines()) == 1
-    assert (output["benguaming"], output["bianguaming"]) == ("坤", "乾")
-    assert output["time"] == "2026-02-04 04:30:12"
-    assert output["yuejian"] == "寅"
-    assert output["line_values"] == [6] * 6
+    assert not result.stderr
+    return json.loads(result.stdout)
 
 
-def test_real_legacy_and_pretty_commands_preserve_chart():
-    compact = run_cli(*LIUYAO_ARGS)
-    pretty = run_cli("--pretty", *LIUYAO_ARGS)
-    assert compact.returncode == pretty.returncode == 0
-    assert compact.stderr == pretty.stderr == ""
-    assert json.loads(compact.stdout) == json.loads(pretty.stdout)
-    assert json.loads(compact.stdout)["benguaming"] == "未济"
+@pytest.mark.parametrize("cmd", ["bazi", "liuyao", "show", "schema"])
+def test_compact_help_and_machine_readable_help(cmd):
+    short = cli._invoke([cmd, "--help"])
+    long = cli._invoke([cmd, "--help", "--all"])
+    help_info = json.loads(cli._invoke([cmd, "--help", "--json"]))
+    assert len(short.splitlines()) < 60
+    assert help_info["description"] in short
+    assert all(opt["flags"][0] in short for opt in help_info["options"])
+    if cmd in ("bazi", "liuyao"):
+        assert len(long) > len(short)
+        assert "geng_yin_wu" in long and "geng_chou_wei" in long
+
+
+def test_help_version_and_entry_points():
+    info = success("--version")
+    assert info["cli_version"] == __version__
+    assert info["library_version"].startswith("0.3.")
+    assert set(success("--help --json")["commands"]) == {"bazi", "liuyao", "show", "schema"}
+    help_text = run("bazi --help luck-start-method").stdout
+    assert "traditional_double_hours" in help_text and "--minggua" not in help_text
+    assert "字面" in run("liuyao --help coin-side").stdout
+
+
+def test_process_reports_and_precise_target(tmp_path):
+    path = tmp_path / "original.json"
+    data = success(BIRTH + f" --at 2026-07-19T00:00 --save {path} --pretty")
+    assert data["meta"]["saved_to"] == str(path)
+    assert data["flow"]["target_at"] == "2026-07-19T00:00:00"
+    assert "heuristic_analysis" not in data
+    assert "natal.shensha" in data["meta"]["additional_details"]
+    assert "shensha" not in data["natal"]
+    if os.name == "posix":
+        assert not path.stat().st_mode & 0o077
+    text = path.read_text()
+    doc = json.loads(text)
+    assert "meta" not in doc
+    assert doc["birth"]["time_context"] is None
+    assert success("show - --full", text) == doc
+    assert success(f"show {path} --section natal.shensha") == doc["natal"]["shensha"]
+    assert success(f"show {path} --section natal.minggong") == doc["natal"]["minggong"]
+    assert success(f"show {path} --section birth.time_context") is None
+    assert "flow" in success(f"show {path} --list")["available_sections"]
+    assert success(f"show {path}") == success(BIRTH + " --at 2026-07-19T00:00")
+    for options, code in [
+        (BIRTH + f" --save {path}", "FILE_EXISTS"),
+        (f"show {path} --section period", "SECTION_NOT_REQUESTED"),
+        (f"show {path} --section natal.bogus", "SECTION_NOT_FOUND"),
+    ]:
+        result = run(options)
+        assert result.returncode == 2 and not result.stdout
+        assert json.loads(result.stderr)["error"]["code"] == code
+        assert path.read_text() == text
 
 
 @pytest.mark.parametrize(
-    "extra",
+    "args,stdin",
     [
-        ["--minute", "60"],
-        ["--second", "-1"],
-        ["--zi-hour", "invalid"],
-        ["--coin-counts", *(["3"] * 6)],
-        ["--coin-side", "text"],
-        ["--coin-counts", *(["3"] * 6), "--coin-side", "heads"],
-        ["--lines", *(["6"] * 5)],
-        ["--lines", *(["10"] * 6)],
-        ["--lines", *(["6"] * 6), "--yaogua", *(["0"] * 6)],
-        ["--coin-counts", *(["0"] * 6), "--coin-side", "back", "--lines", *(["6"] * 6)],
+        ("liuyao --at now", None),
+        ("liuyao --at now --random coins --lines 6 7 8 6 7 8", None),
+        ("liuyao --at now --coin-counts 0 0 1 2 1 1", None),
+        ("liuyao --at now --yaogua 0 1 2 3 0 1", None),
+        (
+            "liuyao --input -",
+            '{"time":{"at":"now"},"casting":{"method":"random","kind":"coins","lines":[7,7,7,7,7,7]}}',
+        ),
+        ("bazi --input -", '{"birth":{},"birth":{}}'),
+        ("bazi --input - --gender male", "{}"),
+        ("show -", '{"meta":{"system":"liuyao"}}'),
+        ("show -", '{"natal":{},"schema_version":"1.0"}'),
+        ("show -", "not JSON"),
+        ("bazi --birth 2025-02-29T10:00 --gender male", None),
+        ("bazi --birth 1990-08-15T14:00", None),
+        (BIRTH + " --at 2026-01-01", None),
+        (BIRTH + " --timezone BAD_ZONE", None),
+        (BIRTH + " --relations-through flow_hour", None),
+        (CAST + " --line 7", None),
+        (CAST + " --section lines[6]", None),
+        ("unknown", None),
     ],
 )
-def test_real_cli_rejects_ambiguous_or_invalid_inputs_without_stdout(extra):
-    result = run_cli("liuyao", *DATE_ARGS, *extra)
+def test_user_errors_do_not_contaminate_stdout(args, stdin):
+    result = run(args, stdin)
     assert result.returncode == 2
-    assert result.stdout == ""
-    assert result.stderr
+    assert not result.stdout
+    assert json.loads(result.stderr)["error"]["code"]
     assert "Traceback" not in result.stderr
 
 
+def test_input_and_output_documents_differ():
+    req = {"birth": {"at": "1990-08-15T14:00", "gender": "male"}, "query": {"cycle_count": 2}}
+    report = success("bazi --input - --full", json.dumps(req))
+    assert report == success(BIRTH + " --cycles 2 --full")
+    assert run("bazi --input -", json.dumps(report)).returncode == 2
+    assert run("show -", json.dumps(req)).returncode == 2
+
+
+def test_missing_file_is_io_error(tmp_path):
+    r = run(f"show {tmp_path / 'missing.json'}")
+    assert r.returncode == 1 and not r.stdout
+    assert json.loads(r.stderr)["error"]["code"] == "IO_ERROR"
+
+
+def test_cli_schema():
+    view = success("schema liuyao --section lines")
+    assert "is_changed" in view["fields"]
+    assert view["maxItems"] == 6
+    for system in ("bazi", "liuyao"):
+        for kind in ("input", "core", "report"):
+            spec = describe(system, kind, full=True)
+            Draft202012Validator.check_schema(spec)
+    spec = success("schema bazi --kind report --section natal.pillars.month --full")
+    Draft202012Validator(spec).validate(success(BIRTH + " --section natal.pillars.month"))
+    assert (
+        success("schema liuyao --kind input --section casting.coin_counts")["fields"]["values"]["minItems"]
+        == 6
+    )
+
+
+def test_repeated_random_read_uses_saved_report(tmp_path, monkeypatch):
+    path = tmp_path / "snapshot.json"
+    data = success(f"liuyao --at now --random coins --save {path}")
+    doc = read_document(str(path))
+    assert data["line_values"] == doc["line_values"]
+
+    def forbid(*args):
+        raise AssertionError("show calculated a new chart")
+
+    monkeypatch.setattr(cli, "generate_liuyao", forbid)
+    for i in range(1, 7):
+        row = json.loads(cli._invoke(["show", str(path), "--line", str(i)]))
+        assert row["line"] == doc["lines"][i - 1]
+        assert row["change"] == next((x for x in doc["changes"] if x["position"] == i), None)
+    with pytest.raises(QueryError):
+        cli._invoke(["show", str(path), "--section", "__class__"])
+
+
+def test_failure_channels_and_no_implicit_draw(monkeypatch, capsys):
+    def fail(*args):
+        raise RuntimeError("example failure")
+
+    monkeypatch.setattr(cli, "generate_bazi", fail)
+    assert cli.main(BIRTH.split()) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert json.loads(captured.err)["error"]["code"] == "COMPUTATION_ERROR"
+
+
 @pytest.mark.parametrize(
-    "rule, expected_day",
+    "opts",
     [
-        ("default_next_day", "甲午"),
-        ("lunar_sect2_day_same", "癸巳"),
+        "liuyao --at now --random coins --random yarrow",
+        "liuyao --at now --random coins --origin 乾",
+        "liuyao --at now --random coins --line 1 --full",
+        "liuyao --at now --random coins --coin-side back",
+        "liuyao --at now --random coins --numbers 1 2",
     ],
 )
-def test_real_cli_explicit_day_boundary(rule, expected_day):
-    result = run_cli(
-        "liuyao",
-        "--year",
-        "2026",
-        "--month",
-        "9",
-        "--day",
-        "16",
-        "--hour",
-        "23",
-        "--zi-hour",
-        rule,
-        "--lines",
-        *(["7"] * 6),
-    )
-    assert result.returncode == 0, result.stderr
-    output = json.loads(result.stdout)
-    assert output["bazi"].split()[2] == expected_day
-    assert output["calendar"]["zi_hour"] == rule
+def test_invalid_request_is_rejected_before_draw(opts, monkeypatch):
+    from divicast.sixline import DivinatorySymbol
+
+    def forbid(**kwargs):
+        raise AssertionError("invalid request reached random draw")
+
+    monkeypatch.setattr(DivinatorySymbol, "cast_random", forbid)
+    with pytest.raises(QueryError):
+        cli._invoke(opts.split())
+
+
+def test_saved_schema_and_cli_choices_are_discoverable():
+    assert describe("liuyao", "input", "time.at")["alternatives"]
+    assert "month_day" in describe("liuyao", "input", "time")["variants"]["MonthDayInput"]
+    args = json.loads(cli._invoke(["bazi", "--help", "--json"]))
+    gender = next(x for x in args["options"] if "--gender" in x["flags"])
+    assert gender["choices"] == ["male", "female"] and gender["required_unless"] == "--input"
+    rule = json.loads(cli._invoke(["bazi", "--help", "month-commander", "--json"]))["options"][0]
+    assert rule["default"] == "off" and "san_ming_tong_hui" in rule["choice_help"]
+    assert "off" in rule["choices"]
+    assert describe("bazi", "report", "rules")["fields"]["day_rollover"]["default"] == "00:00"
+    assert describe("liuyao", "report", "rules")["fields"]["day_rollover"]["default"] == "23:00"
