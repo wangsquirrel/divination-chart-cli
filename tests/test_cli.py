@@ -111,6 +111,7 @@ def test_process_reports_and_precise_target(tmp_path):
         (BIRTH + " --relations-through flow_hour", None),
         (CAST + " --line 7", None),
         (CAST + " --section lines[6]", None),
+        (CAST + " --section origin.full_name[0]", None),
         ("unknown", None),
     ],
 )
@@ -161,7 +162,7 @@ def test_repeated_random_read_uses_saved_report(tmp_path, monkeypatch):
     def forbid(*args):
         raise AssertionError("show calculated a new chart")
 
-    monkeypatch.setattr(cli, "generate_liuyao", forbid)
+    monkeypatch.setattr("divination_chart_cli.charts._cast", forbid)
     for i in range(1, 7):
         row = json.loads(cli._invoke(["show", str(path), "--line", str(i)]))
         assert row["line"] == doc["lines"][i - 1]
@@ -174,7 +175,7 @@ def test_failure_channels_and_no_implicit_draw(monkeypatch, capsys):
     def fail(*args):
         raise RuntimeError("example failure")
 
-    monkeypatch.setattr(cli, "generate_bazi", fail)
+    monkeypatch.setattr("divination_chart_cli.charts.generate_bazi", fail)
     assert cli.main(BIRTH.split()) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -213,3 +214,34 @@ def test_saved_schema_and_cli_choices_are_discoverable():
     assert "off" in rule["choices"]
     assert describe("bazi", "report", "rules")["fields"]["day_rollover"]["default"] == "00:00"
     assert describe("liuyao", "report", "rules")["fields"]["day_rollover"]["default"] == "23:00"
+
+
+def test_random_failed_section_can_be_replayed_with_actual_instant():
+    failure = run(
+        "liuyao --at now --timezone Asia/Shanghai --random coins --day-rollover 00:00 "
+        "--yongshen origin:2 --section changes[6]"
+    )
+    assert failure.returncode == 2 and failure.stdout == ""
+    error = json.loads(failure.stderr)["error"]
+    assert error["code"] == "SECTION_NOT_FOUND"
+    request = error["replay"]
+    assert request["time"]["at"].endswith("+08:00")
+    assert request["casting"]["method"] == "lines"
+    replayed = success("liuyao --input -", json.dumps(request))
+    assert replayed["calendar"]["cast_at"] == request["time"]["at"]
+    assert replayed["line_values"] == request["casting"]["values"]
+    assert replayed["rules"]["day_rollover"] == "00:00"
+    assert "yongshen" in replayed
+
+
+def test_failed_save_after_random_keeps_month_day(tmp_path):
+    path = tmp_path / "missing" / "cast.json"
+    failure = run(f"liuyao --month-day 卯 丙辰 --random yarrow --save {path}")
+    assert failure.returncode == 1 and not path.exists() and failure.stdout == ""
+    error = json.loads(failure.stderr)["error"]
+    assert error["code"] == "IO_ERROR"
+    request = error["replay"]
+    assert request["time"] == {"month_day": ["卯", "丙辰"]}
+    replayed = success("liuyao --input -", json.dumps(request))
+    assert replayed["calendar"]["cast_at"] is None
+    assert replayed["line_values"] == request["casting"]["values"]

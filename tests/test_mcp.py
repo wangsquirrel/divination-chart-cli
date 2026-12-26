@@ -132,3 +132,27 @@ def test_stdio_entry_point_and_asgi():
             assert result.structured_content["line_values"] == [6, 7, 8, 9, 6, 7]
 
     asyncio.run(verify())
+
+
+def test_mcp_preserves_random_draw_when_requested_line_is_static(monkeypatch):
+    monkeypatch.setattr("divicast.sixline.casting.random.randrange", lambda n: 1)
+
+    async def verify():
+        async with Client(create_server()) as client:
+            request = {
+                "time": {"at": "now"},
+                "casting": {"method": "random", "kind": "coins"},
+                "yongshen": "transformed:1",
+            }
+            failed = await client.call_tool("liuyao", {"request": request}, raise_on_error=False)
+            assert failed.is_error
+            error = json.loads(failed.content[0].text)["error"]
+            replay = error["replay"]
+            assert "yongshen" not in replay
+            assert replay["casting"] == {"method": "lines", "values": [7] * 6}
+            assert replay["time"]["at"] != "now"
+            result = await client.call_tool("liuyao", {"request": replay})
+            assert result.structured_content["line_values"] == [7] * 6
+            assert result.structured_content["calendar"]["cast_at"] == replay["time"]["at"]
+
+    asyncio.run(verify())

@@ -86,6 +86,8 @@ echo '{"time":{"at":"now"},"casting":{"method":"random","kind":"coins"}}' | uv r
 
 排盘和查阅成功时 stdout 只输出一个 JSON 值。失败时 stdout 为空，stderr 返回含 `error.code` 和 `error.message` 的 JSON，适用时附带 `field` 或 `hint`。错误输入返回 2，文件、依赖和运行错误返回 1。
 
+随机起卦完成后，若所选用神或字段不存在，或保存失败，错误中的 `error.replay` 可直接传给 `liuyao --input -` 或 MCP 的 `request`。它保留原时间、规则和六个爻值，去掉无效用神，按已知爻值重新装盘。请保留原起卦方式记录，勿再次随机起卦。
+
 ## MCP
 
 普通安装不加载 FastMCP。使用 `mcp` 扩展启动独立入口，默认 stdio，HTTP 默认仅监听本机。

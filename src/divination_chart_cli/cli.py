@@ -14,10 +14,10 @@ from divicast.sixline import SixLineRules
 from pydantic import ValidationError
 
 from . import __version__
-from .charts import generate_bazi, generate_liuyao
+from .charts import report_data
 from .options import COMMANDS, format_help, help_data, parser
 from .requests import BaziRequest, LiuyaoRequest
-from .schema import describe, validate_saved
+from .schema import describe
 from .storage import json_text, read_document, save_report
 from .views import Document, QueryError, select
 
@@ -107,30 +107,26 @@ def _run(cmd: str, args: Document) -> str:
             raise QueryError("INVALID_ARGUMENT", "--save 需要文件名", "save")
         if Path(filename).exists():
             raise QueryError("FILE_EXISTS", "目标已存在，请换用新文件名", "save")
+    request: BaziRequest | LiuyaoRequest | Document
     if cmd == "show":
         _require(args, "file")
-        data = read_document(args["file"])
-        validate_saved(data)
+        request = read_document(args["file"])
     else:
-        request = _request(cmd, args)
-        result = (
-            generate_bazi(BaziRequest.model_validate(request))
-            if cmd == "bazi"
-            else generate_liuyao(LiuyaoRequest.model_validate(request))
+        model = BaziRequest if cmd == "bazi" else LiuyaoRequest
+        request = model.model_validate(_request(cmd, args))
+    with report_data(request) as data:
+        view = select(
+            data,
+            full=opts.get("full", False),
+            path=opts.get("section"),
+            line=opts.get("line"),
+            listing=opts.get("list", False),
+            saved_to=filename,
         )
-        data = result.to_dict()
-    view = select(
-        data,
-        full=opts.get("full", False),
-        path=opts.get("section"),
-        line=opts.get("line"),
-        listing=opts.get("list", False),
-        saved_to=filename,
-    )
-    text = json_text(view, pretty)
-    if filename:
-        save_report(filename, data)
-    return text
+        text = json_text(view, pretty)
+        if filename:
+            save_report(filename, data)
+        return text
 
 
 def _invoke(argv: list[str]) -> str:
@@ -193,7 +189,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
     print(json_text({"error": error.details()}), file=sys.stderr)
-    return 2
+    return 1 if error.code == "IO_ERROR" else 2
 
 
 if __name__ == "__main__":

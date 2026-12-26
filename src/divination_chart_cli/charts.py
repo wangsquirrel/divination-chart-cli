@@ -1,5 +1,7 @@
 """Build a requested report once. CLI and MCP use the same entry points."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
@@ -7,7 +9,7 @@ from divicast.birth_chart import BirthChart, BirthChartReport, Gender
 from divicast.entities.ganzhi import SixtyJiazi
 from divicast.entities.pillars import FourPillars
 from divicast.entities.wuxing import Wuxing
-from divicast.sixline import DivinatorySymbol, LineInHexagram, MonthDay, SixLineReport, TimeContext
+from divicast.sixline import DivinatorySymbol, LineInHexagram, MonthDay, TimeContext
 
 from .requests import (
     BaziRequest,
@@ -23,9 +25,10 @@ from .requests import (
     TimeCast,
     parse_time,
 )
+from .schema import validate_saved
+from .views import Document, QueryError
 
 UTC8 = timezone(timedelta(hours=8))
-Report = BirthChartReport | SixLineReport
 
 
 def _moment(value: str, zone: str | None) -> datetime:
@@ -133,17 +136,44 @@ def _select(chart: DivinatorySymbol, selector: str) -> Wuxing | LineInHexagram:
     return match
 
 
-def generate_liuyao(request: LiuyaoRequest) -> SixLineReport:
+@contextmanager
+def report_data(request: BaziRequest | LiuyaoRequest | Document) -> Iterator[Document]:
+    """Keep the draw available until the requested view and save have succeeded."""
+    if isinstance(request, dict):
+        validate_saved(request)
+        yield request
+        return
+    if isinstance(request, BaziRequest):
+        yield generate_bazi(request).to_dict()
+        return
+
     chart = _cast(request)
-    if not request.yongshen:
-        return chart.report()
+    selected = None
     try:
-        selected = _select(chart, request.yongshen)
-    except ValueError as exc:
+        if request.yongshen:
+            selected = _select(chart, request.yongshen)
+        yield chart.report(yongshen=selected).to_dict()
+    except (ValueError, OSError) as exc:
         if not isinstance(request.casting, RandomCast):
             raise
-        # An unavailable hidden/transformed line is known only after the random step.
+        # Preserve clock options and rules, but never ask for another draw.
+        replay = request.model_dump(mode="json", exclude={"casting", "yongshen"})
+        replay["casting"] = {"method": "lines", "values": list(chart.line_values)}
+        if replay["time"].get("at") == "now" and chart.cast_at is not None:
+            replay["time"]["at"] = chart.cast_at.isoformat()
+        if selected is not None:
+            replay["yongshen"] = request.yongshen
+        if isinstance(exc, QueryError):
+            error = exc
+        elif isinstance(exc, OSError):
+            error = QueryError("IO_ERROR", str(exc), "save")
+        else:
+            error = QueryError("INVALID_ARGUMENT", str(exc))
         values = " ".join(map(str, chart.line_values))
-        when = chart.cast_at.isoformat() if chart.cast_at else str(chart.month_day)
-        raise ValueError(f"{exc}。已起卦，勿重摇。复用原时刻 {when} 和规则，改用 --lines {values}") from exc
-    return chart.report(yongshen=selected)
+        raise QueryError(
+            error.code,
+            f"{error}。已起卦，勿重摇。用 error.replay 复用本次结果（--lines {values}）",
+            error.field,
+            error.hint,
+            replay=replay,
+        ) from exc

@@ -76,9 +76,18 @@ class ViewMeta(BaseModel):
 
 
 class QueryError(ValueError):
-    def __init__(self, code: str, message: str, field: str | None = None, hint: str | None = None):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        field: str | None = None,
+        hint: str | None = None,
+        *,
+        replay: Document | None = None,
+    ):
         super().__init__(message)
         self.code, self.field, self.hint = code, field, hint
+        self.replay = replay
 
     def details(self) -> Document:
         return {
@@ -88,6 +97,7 @@ class QueryError(ValueError):
                 "message": str(self),
                 "field": self.field,
                 "hint": self.hint,
+                "replay": self.replay,
             }.items()
             if v is not None
         }
@@ -160,6 +170,8 @@ def section(report: Document, path: str) -> Any:
         try:
             item = item[key]
             if index:
+                if not isinstance(item, list):
+                    raise QueryError("INVALID_PATH", "只有数组字段可以使用下标", path)
                 item = item[int(index[:-1])]
         except (TypeError, KeyError, IndexError) as exc:
             raise QueryError("SECTION_NOT_FOUND", "该路径在当前报告中不存在", path) from exc

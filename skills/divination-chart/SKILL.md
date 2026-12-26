@@ -31,7 +31,7 @@ divination-chart-cli liuyao --at 2026-07-19T16:30 --lines 6 7 8 9 6 7
 2. 需要追问或随机起卦时，首次命令附加 `--save FILE`，使用本次任务独有的新文件名。stdout 仍是 Core，文件为同一次计算的完整报告。不要在共享位置长期保存出生信息。
 3. 读 `meta.available_sections`、`meta.additional_details`。已有文件可用 `show FILE --list`、`show FILE --section natal.shensha`、`show FILE --line 2`。字段含义见 `schema liuyao --section lines`。需要整份报告时才加 `--full`。
 4. 省略的章节可能未请求或已裁剪，`null` 表示未知或不适用，空数组表示没有对应项。缺少新的查询时段须重新发起计算。读取旧盘不得重摇。
-5. 只采用退出码为 0 的 JSON。错误时根据 stderr 的 `error.code`、`field`、`message` 核对输入。不要为绕过错误改用随机方式。
+5. 只采用退出码为 0 的 JSON。错误时根据 stderr 的 `error.code`、`field`、`message` 核对输入。若有 `error.replay`，将该对象作为六爻请求复用本次爻值。不要为绕过错误改用随机方式。
 
 使用 MCP 时选择同名工具，`request` 对应 CLI 的 `--input` 请求。远端工具不读取用户本地路径。要继续查阅同一盘时先取 `full=true`，后续把完整对象传给 `show(report=...)`。
 

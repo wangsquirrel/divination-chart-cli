@@ -8,9 +8,9 @@ from zoneinfo import ZoneInfoNotFoundError
 from pydantic import StrictBool, StrictInt
 
 from . import __version__
-from .charts import generate_bazi, generate_liuyao
+from .charts import report_data
 from .requests import BaziRequest, LiuyaoRequest
-from .schema import SchemaKind, describe, validate_saved
+from .schema import SchemaKind, describe
 from .storage import json_text
 from .views import QueryError, select
 
@@ -38,14 +38,8 @@ def create_server():
                 raise QueryError("CONFLICTING_ARGUMENTS", "full、section、line、listing 只能选一项")
             if line is not None and not 1 <= line <= 6:
                 raise QueryError("INVALID_ARGUMENT", "爻位必须在 1–6", "line")
-            if isinstance(request, BaziRequest):
-                data = generate_bazi(request).to_dict()
-            elif isinstance(request, LiuyaoRequest):
-                data = generate_liuyao(request).to_dict()
-            else:
-                validate_saved(request)
-                data = request
-            result = select(data, full=full, path=section, line=line, listing=listing)
+            with report_data(request) as data:
+                result = select(data, full=full, path=section, line=line, listing=listing)
             # MCP structured content has an object at its root, including for scalar selections.
             return {"path": section, "value": result} if section is not None else result
         except QueryError as exc:
