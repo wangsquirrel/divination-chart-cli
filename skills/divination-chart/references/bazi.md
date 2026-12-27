@@ -21,7 +21,11 @@ divination-chart-cli bazi --from-replay '{"birth":{"at":"1995-08-15T14:30","gend
 | 至流日的动态关系 | `--at TIME --relations-through flow_day` | `flow.relations.events` |
 | 需要库内的评分或候选格局 | 显式加 `--analysis` | `heuristic_analysis.geju.candidate` 与 `basis` |
 
-单年和多年二选一，均可组合时点和大运查询。比较时用 `--select periods.annual.year periods.annual.pillar periods.segments`。年内可能交运，需核对各段起止时间和关系。深入某年时重放并改用 `--flow-year YEAR` 取十二节月。
+单年和多年二选一，均可组合时点和大运查询。比较时用 `--select replay periods.annual.year periods.annual.pillar periods.segments`。深入某年可用 `--flow-year 2028 --select replay period.months`，后续查该年时沿用这次返回的 `replay`。
+
+年内可能交运，逐段核对起止时间和 `relations.events`。看 `participants[].position` 是否包含 `flow_year`，区分流年直接参与的关系与该段大运背景。流年加入后，原有拱合或半合可能变成三合，不能按关系数量判断吉凶。
+
+跨年查流月可用 `--flow-years 2026 2028 --full --select periods.annual.year periods.months`，每年返回十二节月。多年查询不支持单独的 `--full` 或 `--save`。查流月字段结构时用单数路径 `schema bazi --kind report --section period.months`。
 
 公历年初可能尚未到立春，查“当前流年”应先看 `flow.flow_year`。按 `flow.major_cycle` 或 `period.segments` 的起止时刻判断大运，区间含起点、不含终点。流月边界看 `period.months[].start.at`。
 
