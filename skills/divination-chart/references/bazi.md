@@ -7,7 +7,7 @@ divination-chart-cli bazi --birth 1995-08-15T14:30 --gender male --timezone Asia
 divination-chart-cli bazi --from-replay '{"birth":{"at":"1995-08-15T14:30","gender":"male","timezone":"Asia/Shanghai"}}' --flow-years 2021 2026-2028
 ```
 
-直接重放复现上次计算，原来的 `now` 已固定。追加任何查询参数时整体替换原 `query`，本轮需要的查询一起传。出生信息和规则沿用原值。只变更取数方式不会改变计算范围。
+直接重放沿用出生信息、规则和原查询。只改输出选项时计算范围不变。追加查询参数会整体替换原 `query`。例如，原查询含 `--at now --cycles 8`，重放时只加 `--analysis` 会取消时点和大运表查询。若要保留两者，用 `--at` 传上轮的 `replay.query.target_at`，并带上 `--cycles 8 --analysis`。再次用 `--at now` 会更新时刻。
 
 ## 按问题选择参数
 
@@ -25,7 +25,7 @@ divination-chart-cli bazi --from-replay '{"birth":{"at":"1995-08-15T14:30","gend
 
 年内可能交运，逐段核对起止时间和 `relations.events`。看 `participants[].position` 是否包含 `flow_year`，区分流年直接参与的关系与该段大运背景。流年加入后，原有拱合或半合可能变成三合，不能按关系数量判断吉凶。
 
-跨年查流月可用 `--flow-years 2026 2028 --full --select periods.annual.year periods.months`，每年返回十二节月。多年查询不支持单独的 `--full` 或 `--save`。查流月字段结构时用单数路径 `schema bazi --kind report --section period.months`。
+跨年比较各月干支和起止时间，用 `--flow-years 2026 2028 --full --select periods.annual.year periods.months.pillar.ganzhi periods.months.start.at periods.months.end.at`。多年查询不支持单独的 `--full` 或 `--save`。查流月字段结构时用单数路径 `schema bazi --kind report --section period.months`。
 
 公历年初可能尚未到立春，查“当前流年”应先看 `flow.flow_year`。按 `flow.major_cycle` 或 `period.segments` 的起止时刻判断大运，区间含起点、不含终点。流月边界看 `period.months[].start.at`。
 

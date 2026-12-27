@@ -27,12 +27,23 @@ divination-chart-cli liuyao --at 2026-07-19T16:30 --timezone Asia/Shanghai --lin
 
 ## 按需取数
 
-1. 用户给出地点和当地钟表时间时，用 `--timezone` 指定当地时区，让程序处理时差和历史夏令时。仅当时间已换算为排盘时间时才省略时区，避免重复换算。`now` 未指定时区时取北京时间。时间不精确且可能跨日、时辰或交节时，保留不确定性。
-2. 首次排盘默认取 Core，保留顶层 `replay`。后续用原盘种的 `--from-replay JSON`，只传该字段的值。可用 `--from-replay -` 从标准输入传入，避免将出生信息写入命令历史。无需存文件，随机卦不得重摇。
-3. `meta.available_sections` 列出已计算章节，`meta.additional_details` 提示部分详情入口。单项用 `--section PATH`，单爻用 `--line N`。多项用 `--select PATH...` 从 Core 取字段，数组省略下标。完整字段用 `--full --select`，路径见 `schema <盘种> --kind report`。
-4. 只改输出字段时沿用原 `replay`。变更八字查询范围、重新指定 `--at now` 或更换六爻用神后，若还要追问本轮结果，保留本轮的新 `replay`。可用 `--select replay ...` 显式取回。`--full --select` 不能选入 `replay`，需固定当前时刻时先取 Core 再重放查详情。
-5. `replay` 用来重算盘面。要核对首次起卦过程、时间来源或跨版本结果，保留首次完整报告（`--save FILE` 或 `--full`）。用 `show FILE --list` 查看存档章节，`show` 不接受 Core 或请求 JSON。`null` 表示未知或不适用，空数组表示没有对应项。
-6. 只采用退出码为 0 的结果。失败时检查 stderr 的错误码和提示。有 `error.replay` 表示已起卦，用它继续查询。
+用户给出地点和当地钟表时间时，用 `--timezone` 指定当地时区，让程序处理时差和历史夏令时。仅当时间已换算为排盘时间时才省略时区。`now` 未指定时区时取北京时间。时间不精确且可能跨日、时辰或交节时，保留不确定性。
+
+首次排盘默认取 Core，保留顶层 `replay`。后续无需存文件，随机卦不得重摇。`meta.available_sections` 列出已计算章节，`meta.additional_details` 提示部分详情入口。完整字段路径见 `schema <盘种> --kind report`。
+
+| 需要的结果 | 参数 |
+|---|---|
+| 一个或多个 Core 字段，保留层级 | `--select PATH...` |
+| 一个或多个完整字段，保留层级 | `--full --select PATH...` |
+| 单个完整字段的值 | `--section PATH` |
+| 六爻单爻及实际动化，初爻为 1 | `--line N` |
+
+`--select` 遍历数组时省略下标，`--section` 定位具体元素时下标从 0 开始。随机起卦时，局部盘面结果也附带 `replay`。`null` 表示未知或不适用，空数组表示没有对应项。
+
+- 继续计算用原盘种的 `--from-replay JSON`，只传 `replay` 的值。`--section replay` 可直接输出这个值，`--select replay` 会保留外层键。可用 `--from-replay -` 从标准输入读取，避免将出生信息写入命令历史。
+- 只改输出字段时沿用原 `replay`。变更查询范围、重新指定 `--at now` 或更换用神后，若还要追问本轮结果，保留本轮的新 `replay`。可用 `--select replay ...` 显式取回。`--full --select` 不能选入 `replay`，需固定当前时刻时先取 Core 再重放查详情。
+- 核对首次起卦过程、时间来源或跨版本结果时，保留完整报告（`--save FILE` 或 `--full`）。用 `show FILE --list` 查看存档章节，`show` 不接受 Core 或请求 JSON。完整报告和 `show` 结果均不含 `replay`。跨会话补算需另留 `replay` 或能复现原盘的输入。
+- 只采用退出码为 0 的结果。失败时检查 stderr 的错误码和提示。有 `error.replay` 表示已起卦，用它继续查询。
 
 使用 MCP 时，将 `replay` 原样传给同名工具的 `request`，另传 `query` 替换八字查询，或传 `yongshen` 更换六爻用神。`select` 接收路径数组。`show` 只接受完整报告对象，不读取本地文件。
 
