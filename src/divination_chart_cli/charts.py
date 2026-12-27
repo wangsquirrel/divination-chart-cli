@@ -31,10 +31,14 @@ from .views import Document, QueryError
 UTC8 = timezone(timedelta(hours=8))
 
 
-def _moment(value: str, zone: str | None) -> datetime:
+def _moment(value: str, zone: str | None, field: str) -> datetime:
     if value == "now":
         return datetime.now(UTC) if zone else datetime.now(UTC8).replace(tzinfo=None)
-    result = parse_time(value)
+    try:
+        result = parse_time(value)
+    except ValueError as exc:
+        flag = "--birth" if field == "birth.at" else "--at"
+        raise QueryError("INVALID_ARGUMENT", str(exc), field, f"请检查 CLI 参数 {flag}") from exc
     if not zone and result.tzinfo is not None:
         raise ValueError("带偏移的时间需要 timezone，不能直接移除偏移")
     return result
@@ -70,7 +74,7 @@ def _clock_errors(field: str) -> Iterator[None]:
 def generate_bazi(request: BaziRequest) -> BirthChartReport:
     birth, query = request.birth, request.query
     gender = Gender.Male if birth.gender == "male" else Gender.Female
-    dt = _moment(birth.at, birth.timezone)
+    dt = _moment(birth.at, birth.timezone, "birth.at")
     if birth.timezone:
         with _clock_errors("birth.at"):
             chart = BirthChart.from_local_time(dt, gender, **_clock_options(birth), rules=request.rules)
@@ -78,7 +82,7 @@ def generate_bazi(request: BaziRequest) -> BirthChartReport:
         chart = BirthChart.from_normalized_time(dt, gender, rules=request.rules)
     target = None
     if query.target_at is not None:
-        target = _moment(query.target_at, birth.timezone)
+        target = _moment(query.target_at, birth.timezone, "query.target_at")
         if birth.timezone and target.tzinfo is None:
             # Resolve in the birth zone. A repeated target hour needs an explicit offset.
             with _clock_errors("query.target_at"):
@@ -95,7 +99,7 @@ def generate_bazi(request: BaziRequest) -> BirthChartReport:
 def _calendar(clock: CastTime | MonthDayInput) -> dict[str, Any]:
     if isinstance(clock, MonthDayInput):
         return {"month_day": MonthDay(*clock.month_day)}
-    dt = _moment(clock.at, clock.timezone)
+    dt = _moment(clock.at, clock.timezone, "time.at")
     if clock.timezone:
         with _clock_errors("time.at"):
             return {"now": TimeContext.from_local_time(dt, **_clock_options(clock))}

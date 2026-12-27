@@ -127,8 +127,32 @@ def test_input_and_output_documents_differ():
     req = {"birth": {"at": "1990-08-15T14:00", "gender": "male"}, "query": {"cycle_count": 2}}
     report = success("bazi --input - --full", json.dumps(req))
     assert report == success(BIRTH + " --cycles 2 --full")
-    assert run("bazi --input -", json.dumps(report)).returncode == 2
+    for data in (report, success(BIRTH)):
+        result = run("bazi --input -", json.dumps(data))
+        assert result.returncode == 2 and not result.stdout
+        error = json.loads(result.stderr)["error"]
+        assert error["field"] == "input" and "show" in error["hint"]
+        assert "gender" not in result.stderr
     assert run("show -", json.dumps(req)).returncode == 2
+
+
+@pytest.mark.parametrize(
+    "args,field,expected",
+    [
+        ("bazi --birth 2025-02-29T10:00 --gender male", "birth.at", "--birth"),
+        (BIRTH + " --at 2026-02-30T10:00", "query.target_at", "--at"),
+        ("liuyao --at 2026-02-30T10:00 --origin 乾", "time.at", "--at"),
+        (BIRTH + " --relations-through flow_year", "at", "--relations-through"),
+        (CAST + " --section lines.origin", "lines.origin", "lines[0].origin"),
+    ],
+)
+def test_error_points_to_actionable_input(args, field, expected, capsys):
+    assert cli.main(args.split()) == 2
+    result = capsys.readouterr()
+    assert not result.out
+    error = json.loads(result.err)["error"]
+    assert error["field"] == field
+    assert expected in error["message"] + error.get("hint", "")
 
 
 def test_missing_file_is_io_error(tmp_path):

@@ -57,8 +57,28 @@ def _casting(args: Document) -> Document:
 def _request(cmd: str, args: Document) -> Document:
     if "input" in args:
         if len(args) != 1:
-            raise QueryError("CONFLICTING_ARGUMENTS", "--input 只能与输出选项组合", "input")
-        return read_document(args["input"])
+            raise QueryError(
+                "CONFLICTING_ARGUMENTS",
+                "--input 只能与输出选项组合",
+                "input",
+                "请在请求 JSON 中指定查询参数。查阅已保存的完整报告请用 show FILE。",
+            )
+        data = read_document(args["input"])
+        if "schema_version" in data and "library_version" in data:
+            raise QueryError(
+                "INVALID_ARGUMENT",
+                "--input 需要起盘请求，收到的是报告",
+                "input",
+                "用 show FILE 查阅原报告。补算其他内容时请用原始输入和规则发起新请求。",
+            )
+        if isinstance(data.get("meta"), dict) and data["meta"].get("view") == "core":
+            raise QueryError(
+                "INVALID_ARGUMENT",
+                "--input 需要起盘请求，收到的是 Core 视图",
+                "input",
+                "用 show FILE 查阅 --save 或 --full 生成的完整报告。",
+            )
+        return data
 
     rule_type = BirthChartRules if cmd == "bazi" else SixLineRules
     rules = {
@@ -68,6 +88,8 @@ def _request(cmd: str, args: Document) -> Document:
     if cmd == "bazi":
         _require(args, "birth")
         _require(args, "gender")
+        if "relations_through" in args and "at" not in args:
+            raise QueryError("MISSING_ARGUMENT", "--relations-through 必须与 --at 同时使用", "at")
         birth = dict(at=args.pop("birth"), gender=args.pop("gender"), **clock)
         query = dict(
             target_at=args.pop("at", None),

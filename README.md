@@ -9,8 +9,8 @@
 ```sh
 uv sync --locked
 uv run divination-chart-cli --help
-uv run divination-chart-cli bazi --birth 1990-08-15T14:30 --gender male --at now
-uv run divination-chart-cli liuyao --at 2026-07-19T16:30 --lines 6 7 8 9 6 7
+uv run divination-chart-cli bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --at now
+uv run divination-chart-cli liuyao --at 2026-07-19T16:30 --timezone Asia/Shanghai --lines 6 7 8 9 6 7
 ```
 
 本版重新设计了命令与 JSON。请同步更新 [Skill](skills/divination-chart/SKILL.md)。旧命令的分散日期参数、数字性别、`--yaogua` 和 `sixline` 别名均不再使用。0–3 记录必须先核实来源和计数面，不能直接当作标准爻值。旧版说明留在 [历史资料](docs/archive/0.2/README.md)。
@@ -38,8 +38,8 @@ uv run divination-chart-cli show cast.json --section relations.pairs
 ## 选择起盘方式
 
 ```sh
-uv run divination-chart-cli bazi --birth 1990-08-15T14:30 --gender male --cycles 3 --flow-year 2026
-uv run divination-chart-cli bazi --birth 1990-08-15T14:30 --gender female --timezone Asia/Shanghai --at 2026-07-19T00:00
+uv run divination-chart-cli bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --cycles 3 --flow-year 2026
+uv run divination-chart-cli bazi --birth 1995-08-15T14:30 --gender female --timezone Asia/Shanghai --at 2026-07-19T00:00
 uv run divination-chart-cli liuyao --month-day 卯 丙辰 --origin 遁 --variant 同人 --yongshen hidden:2
 uv run divination-chart-cli liuyao --at now --coin-counts 3 2 1 0 3 2 --coin-side text
 ```
@@ -50,10 +50,10 @@ uv run divination-chart-cli liuyao --at now --coin-counts 3 2 1 0 3 2 --coin-sid
 
 随机起卦只取单爻或字段时必须加 `--save FILE`。缺少保存位置会在起卦前返回错误。此规则也适用于 JSON 请求。Core 和完整报告本身包含六个爻值与时间依据，可直接取得。
 
-无时区时，日期时间是已归一化的排盘钟面，`now` 取 UTC+8。指定 `--timezone` 后按 IANA 时区解释无偏移时间，带偏移的输入按瞬间转换。夏令时重复的出生或起卦钟面用 `--fold` 指明，重复的目标时刻用显式 UTC 偏移。真太阳时需安装 `solar-time` 扩展并给出时区和经度。
+当地钟表时间请配合 `--timezone` 指定 IANA 时区，由程序处理时差和历史夏令时。带偏移的输入按对应瞬间转换。已换算为排盘时间的输入可省略时区，程序会直接使用该时间，`now` 则取 UTC+8。夏令时回拨时，重复的出生或起卦时刻用 `--fold` 指明，重复的目标时刻用显式 UTC 偏移。真太阳时需安装 `solar-time` 扩展并给出时区和经度。
 
 ```sh
-uv run --extra solar-time divination-chart-cli bazi --birth 1990-08-15T14:30 --gender male --timezone Asia/Shanghai --longitude 116.4074 --day-hour-basis apparent_solar
+uv run --extra solar-time divination-chart-cli bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --longitude 116.4074 --day-hour-basis apparent_solar
 ```
 
 ## 发现参数和字段
@@ -76,7 +76,7 @@ uv run divination-chart-cli schema bazi --kind report --full
 `--input FILE` 或 `--input -` 可搭配输出选项，不混用其他起盘参数。MCP 的 `request` 直接接收同一对象。规则关闭值在 CLI 写作 `off`，JSON 中使用 `null`。
 
 ```json
-{"birth":{"at":"1990-08-15T14:30","gender":"male","timezone":"Asia/Shanghai"},"rules":{"day_rollover":"00:00"},"query":{"target_at":"2026-07-19T00:00","cycle_count":3}}
+{"birth":{"at":"1995-08-15T14:30","gender":"male","timezone":"Asia/Shanghai"},"rules":{"day_rollover":"00:00"},"query":{"target_at":"2026-07-19T00:00","cycle_count":3}}
 ```
 
 ```json

@@ -158,7 +158,8 @@ def section(report: Document, path: str) -> Any:
     if not _PATH.fullmatch(path):
         raise QueryError("INVALID_PATH", "路径使用点号和从 0 开始的数组下标", path)
     item: Any = report
-    for token in path.split("."):
+    parts = path.split(".")
+    for i, token in enumerate(parts):
         key, _, index = token.partition("[")
         if item is report and key not in report and key in _MISSING and key in CORE[system_of(report)]:
             raise QueryError(
@@ -173,6 +174,16 @@ def section(report: Document, path: str) -> Any:
                 if not isinstance(item, list):
                     raise QueryError("INVALID_PATH", "只有数组字段可以使用下标", path)
                 item = item[int(index[:-1])]
+            elif isinstance(item, list) and i + 1 < len(parts):
+                prefix = ".".join(parts[: i + 1])
+                if not item:
+                    raise QueryError(
+                        "SECTION_NOT_FOUND", f"{prefix} 是空数组，当前报告没有可查询的元素", path
+                    )
+                example = f"{prefix}[0]"
+                if isinstance(item[0], dict) and parts[i + 1].partition("[")[0] in item[0]:
+                    example += "." + ".".join(parts[i + 1 :])
+                raise QueryError("INVALID_PATH", f"{prefix} 是数组，请指定下标", path, f"例如 '{example}'")
         except (TypeError, KeyError, IndexError) as exc:
             raise QueryError("SECTION_NOT_FOUND", "该路径在当前报告中不存在", path) from exc
     return item

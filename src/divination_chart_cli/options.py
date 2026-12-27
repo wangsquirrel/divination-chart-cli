@@ -21,17 +21,17 @@ COMMANDS = {
 }
 EXAMPLES = {
     "": [
-        "bazi --birth 1990-08-15T14:30 --gender male",
+        "bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai",
         "liuyao --at now --random coins --save chart.json",
         "show chart.json --line 2",
     ],
     "bazi": [
-        "bazi --birth 1990-08-15T14:30 --gender male --at now",
-        "bazi --birth 1990-08-15T14:30 --gender male --flow-year 2026 --cycles 3",
+        "bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --at now",
+        "bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --flow-year 2026 --cycles 3",
     ],
     "liuyao": [
         "liuyao --at now --random coins --save chart.json",
-        "liuyao --at 2026-07-19T16:30 --coin-counts 3 2 1 0 3 2 --coin-side text",
+        "liuyao --at 2026-07-19T16:30 --timezone Asia/Shanghai --coin-counts 3 2 1 0 3 2 --coin-side text",
         "liuyao --month-day 卯 丙辰 --origin 遁 --variant 同人",
     ],
     "show": ["show chart.json --list", "show birth.json --section natal.shensha", "show chart.json --line 2"],
@@ -123,7 +123,7 @@ _MEANING = {
     "core": "精简视图",
 }
 _DETAILS = {
-    "birth": "至少精确到分钟。--timezone 指定出生地时区，省略时须传已归一化的无时区时间。",
+    "birth": "至少精确到分钟。当地钟表时间配合 --timezone 使用，由程序处理历史夏令时。已换算的排盘时间可省略时区。",
     "at": "YYYY-MM-DDTHH:MM[:SS]。now 使用当前瞬间，无时区时按 UTC+8 读取。带偏移时间须指定 --timezone。",
     "timezone": "如 Asia/Shanghai。按 UTC+8 瞬间判交节。八字 --at 无偏移时按出生地解释，重复时刻须给偏移。",
     "day_hour_basis": "真太阳时须指定 --timezone、--longitude 并安装 solar-time 扩展。",
@@ -246,7 +246,7 @@ def parser(command: str) -> Parser:
             t.add_argument("--at", metavar="time", help="起卦时间 YYYY-MM-DDTHH:MM[:SS] 或 now")
             t.add_argument("--month-day", nargs=2, metavar="month day", help="月日古例，如 卯 丙辰")
             t.add_argument("--pillars", nargs=4, metavar="4 pillars", help="指定四柱，需明确记录时间 --at")
-        t.add_argument("--timezone", metavar="zone", help="IANA 时区，省略时用归一化时间")
+        t.add_argument("--timezone", metavar="zone", help="当地 IANA 时区，省略时直接用输入时间排盘")
         t.add_argument("--longitude", metavar="degree", type=float, help="经度 -180 至 180，东经为正")
         t.add_argument(
             "--day-hour-basis",

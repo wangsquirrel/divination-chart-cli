@@ -213,7 +213,7 @@ def request_error(exc: ValidationError) -> QueryError:
     if field in ("birth.at", "query.target_at", "time.at"):
         suffix = "" if field == "birth.at" else " 或 now"
         return QueryError("INVALID_ARGUMENT", f"时间格式应为 YYYY-MM-DDTHH:MM[:SS]{suffix}", field)
-    return QueryError("INVALID_ARGUMENT", issue["msg"], field or None)
+    return QueryError("INVALID_ARGUMENT", issue["msg"].removeprefix("Value error, "), field or None)
 
 
 def parse_time(value: str) -> datetime:
@@ -221,4 +221,7 @@ def parse_time(value: str) -> datetime:
         raise ValueError("时间格式应为 YYYY-MM-DDTHH:MM[:SS]")
     if value[-6:-5] in ("+", "-") and value[-3:-2] == ":" and int(value[-2:]) >= 60:
         raise ValueError("时区偏移的分钟必须在 0 到 59 之间")
-    return datetime.fromisoformat(value)
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("日期或时间无效，请核对年月日、时分秒和 UTC 偏移") from exc

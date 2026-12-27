@@ -31,6 +31,21 @@ def test_natal_only_and_explicit_heuristics():
     assert chart("--section natal.shensha") == full["natal"]["shensha"]
 
 
+def test_shanghai_summer_time_changes_luck_boundary_even_when_pillars_match():
+    # The same digits denote two different times. Shanghai observed UTC+9 in August 1990.
+    normalized = chart("--cycles 2 --at 2008-07-03T16:56:00")
+    local = chart("--timezone Asia/Shanghai --cycles 2 --at 2008-07-03T16:56:00")
+    assert local["birth"]["at"] == "1990-08-15T14:00:00+09:00"
+    assert local["birth"]["time_context"]["calendar_at"] == "1990-08-15T13:00:00+08:00"
+    assert local["natal"]["pillars"] == normalized["natal"]["pillars"]
+    assert normalized["luck"]["start"]["start_at"] == "1998-07-03T16:56:00"
+    assert local["luck"]["start"]["start_at"] == "1998-07-08T15:56:00+08:00"
+    assert normalized["flow"]["major_cycle"]["pillar"]["ganzhi"] == "丙戌"
+    assert local["flow"]["major_cycle"]["pillar"]["ganzhi"] == "乙酉"
+    after = chart("--timezone Asia/Shanghai --at 2008-07-08T15:56:00")
+    assert after["flow"]["major_cycle"]["pillar"]["ganzhi"] == "丙戌"
+
+
 def test_independent_flow_and_period_selection():
     before = chart("--at 2008-07-03T16:55:59")
     after = chart("--at 2008-07-03T16:56:00")
