@@ -1,164 +1,112 @@
-# divination-chart-cli
+# Divicast CLI
 
-基于 [wangsquirrel/divicast](https://github.com/wangsquirrel/divicast) 的
-agent-friendly 排盘命令行程序。它把 `divination-chart-mcp` 的六爻、八字能力转换为
-一次执行、一次 JSON 输出的 CLI。
+用 [divicast](https://github.com/wangsquirrel/divicast) 排八字和六爻。CLI 和 MCP 使用同一份请求模型、排盘实现与输出视图，分别启动。Python 3.12+，应用版本 0.3.0，依赖 PyPI 的 `divicast>=0.3.0,<0.4.0`。
 
-CLI `0.2.0` 使用 PyPI 的 `divicast>=0.2.4,<0.3.0`；不需要相邻的底层库源码目录。
+## 快速使用
 
-## 设计约定
+在仓库根目录执行以下命令。安装后可直接用 `divination-chart-cli`，也可以用 `uvx --from . divination-chart-cli` 一次性运行。
 
-- 成功时 stdout 只包含一个 UTF-8 JSON 文档，不混入日志。
-- 默认输出单行紧凑 JSON，适合 agent 或脚本读取。
-- 参数错误写入 stderr，并返回非零退出码。
-- 时间是已归一化的本地 `naive datetime`；程序不转换时区、地点或真太阳时。
-
-## 通过 uvx 使用
-
-直接从 GitHub 运行：
-
-```bash
-uvx --from git+https://github.com/wangsquirrel/divination-chart-cli \
-  divination-chart-cli liuyao \
-  --year 2024 --month 1 --day 1 --hour 12 --minute 30 --second 0 \
-  --lines 6 7 8 9 6 7
+```sh
+uv sync --locked
+uv run divination-chart-cli --help
+uv run divination-chart-cli bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --at now
+uv run divination-chart-cli liuyao --at 2026-07-19T16:30 --timezone Asia/Shanghai --lines 6 7 8 9 6 7
 ```
 
-六爻输入均为**初爻到上爻**，以下三种方式互斥；全部省略时模拟三枚公平硬币摇卦。
+本版重新设计了命令与 JSON。请同步更新 [Skill](skills/divination-chart/SKILL.md)。旧命令的分散日期参数、数字性别、`--yaogua` 和 `sixline` 别名均不再使用。0–3 记录必须先核实来源和计数面，不能直接当作标准爻值。旧版说明留在 [历史资料](docs/archive/0.2/README.md)。
 
-| 参数 | 口径 |
-| --- | --- |
-| `--lines 6 7 8 9 6 7` | 推荐。标准爻值：6 老阴动、7 少阳静、8 少阴静、9 老阳动 |
-| `--coin-counts 3 2 1 0 3 2 --coin-side text` | 传统铜钱的字面枚数；必须声明 `text`（字面）或 `back`（背面） |
-| `--yaogua 0 1 2 3 0 1` | 兼容旧版 divicast 编码：0 老阴、1 少阳、2 少阴、3 老阳 |
+## 先取核心数据，再读细节
 
-表中三个示例表示同一盘。传统铜钱法按字面计 2、背面计 3 加总，所以字面枚数
-`0/1/2/3` 分别对应爻值 `9/8/7/6`；背面枚数对应 `6/7/8/9`。
-依据为《卜筮正宗》卷一“以钱代蓍法”。
-[原文](https://www.shidianguji.com/book/AMNL0060/chapter/1ma05akk4w74j)
-现代硬币需要先约定哪面对应字面，程序不会按“正面”“国徽面”猜测。
-
-**旧版说明曾把 `--yaogua` 称为“字面枚数”，该名称与传统铜钱法相反。**
-为复现已有盘面，旧参数和输出 `yaogua` 的数值含义保持不变；不要把新记录的
-传统字面枚数直接传给它，也不要自动翻转历史 JSON。
-
-六爻 JSON 保留原字段，并新增：
-
-- `line_values`：统一的 6–9 爻值；不依赖输入方式。
-- `casting`：原始输入方式、数值，以及适用时的硬币计数面。
-- `calendar`：时间基准、节气基准、换年、换月和换日口径。
-
-### 六爻时间口径
-
-`--minute`、`--second` 均可选，省略为 0。旧命令仍按整点排盘；知道分秒时应传入，
-尤其是交节附近。例如 `2026-02-04 04:00` 为丑月，`04:30` 已为寅月。
-底层默认按**立春换年、十二节交接时刻换月、23:00 换日**计算；23 点仍原样显示民用日期，
-日柱已属次日，旬空和六神随该日柱计算。
-`--zi-hour default_next_day` 明确选择此默认值；`--zi-hour lunar_sect2_day_same` 则采用
-Tyme 流派 2，晚子时日柱仍属当天、0 点换日，时柱沿用该流派算法。
-实际口径由底层计算并写入 `calendar`，不读取或修改全局日界配置。
-
-输入是调用方已归一化的无时区时间，CLI 不转换时区、地点或真太阳时。
-tyme 的节气时刻以 UTC+08:00 为基准。北京时间可直接输入；其他地区的时间应先明确
-采用北京时间还是当地排盘口径。若采用北京时间，应先转换完整时间再传入，不能只删除
-时区信息；本工具不实现当地节气时刻或真太阳时校正。时间只精确到小时且可能跨交节时，
-应分别检查可能的前后盘面，不能声称月建已经确定。
-
-六爻 Skill 默认采用《增删卜易》纳甲规则框架；取用、暗动、动变、空破和应期的
-条件与分歧见[解读规则](skills/divination-chart/references/liuyao-interpretation.md)
-及[来源索引](skills/divination-chart/references/liuyao-source-map.md)。
-
-八字排盘：
-
-```bash
-uvx --from git+https://github.com/wangsquirrel/divination-chart-cli \
-  divination-chart-cli bazi \
-  --birth-year 1990 --birth-month 8 --birth-day 15 --birth-hour 14 \
-  --gender 1 \
-  --now-year 2026 --now-month 7 --now-day 19 --now-hour 16
+```sh
+uv run divination-chart-cli liuyao --at now --random coins --save cast.json
+uv run divination-chart-cli show cast.json --list
+uv run divination-chart-cli show cast.json --line 2
+uv run divination-chart-cli show cast.json --section relations.pairs
 ```
 
-`--gender` 中 `0` 表示女性，`1` 表示男性。四个 `--now-*` 参数必须全部提供或全部
-省略；省略时使用程序执行时的系统时间。需要便于人阅读的格式时，可把全局参数
-`--pretty` 放在子命令之前：
+| 选择 | 结果 |
+|---|---|
+| 默认 | Core 1.0。保留原报告的字段路径，`meta` 标识盘种、视图版本和来源版本。`available_sections` 列出已计算章节，`additional_details` 提供部分详情入口。 |
+| `--full` | divicast 标准报告 1.0，保留全部已请求字段和有意义的 null。 |
+| `--section PATH` | 从完整报告里选一个 JSON 值，例如 `natal.shensha`、`'lines[1].origin.fushen'`。数组下标从 0 开始。 |
+| `--line N` | 六爻爻位从 1 开始。返回完整 `line` 和本位实际 `change`。静爻的 `change` 为空。 |
+| `--save FILE` | 额外保存同一次计算的完整报告。文件须不存在，默认无长期缓存。 |
+| `--pretty` | 缩进显示，不改变返回的数据。 |
 
-```bash
-uvx --from git+https://github.com/wangsquirrel/divination-chart-cli \
-  divination-chart-cli --pretty bazi ...
+`--full`、`--section`、`--line` 互斥。`show FILE` 读取完整存档，`show -` 从 stdin 读取。只按序列化 Schema 校验和选取 JSON，不恢复对象，不重新排盘。Core 不能替代完整存档。缺失查询章节会返回 `SECTION_NOT_REQUESTED`，需要补算时用原输入创建新请求。复查随机盘请保留原报告，重用原时间、规则和 `line_values`。
+
+## 选择起盘方式
+
+```sh
+uv run divination-chart-cli bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --cycles 3 --flow-year 2026
+uv run divination-chart-cli bazi --birth 1995-08-15T14:30 --gender female --timezone Asia/Shanghai --at 2026-07-19T00:00
+uv run divination-chart-cli liuyao --month-day 卯 丙辰 --origin 遁 --variant 同人 --yongshen hidden:2
+uv run divination-chart-cli liuyao --at now --coin-counts 3 2 1 0 3 2 --coin-side text
 ```
 
-完整参数：
+八字默认仅原局。用 `--at` 查生效运程，用 `--cycles` 展开大运，用 `--flow-year` 查立春至次年立春的分段和节月。只有 `--analysis` 会附加启发式评分和格局候选。
 
-```bash
-uvx --from git+https://github.com/wangsquirrel/divination-chart-cli divination-chart-cli --help
-uvx --from git+https://github.com/wangsquirrel/divination-chart-cli divination-chart-cli liuyao --help
-uvx --from git+https://github.com/wangsquirrel/divination-chart-cli divination-chart-cli bazi --help
+六爻必须明确选择起卦方式。时间用于装盘，只有 `--time-method` 会用时间本身取卦。铜钱计数和标准爻值都从初爻到上爻排列。
+
+随机起卦只取单爻或字段时必须加 `--save FILE`。缺少保存位置会在起卦前返回错误。此规则也适用于 JSON 请求。Core 和完整报告本身包含六个爻值与时间依据，可直接取得。
+
+当地钟表时间请配合 `--timezone` 指定 IANA 时区，由程序处理时差和历史夏令时。带偏移的输入按对应瞬间转换。已换算为排盘时间的输入可省略时区，程序会直接使用该时间，`now` 则取 UTC+8。夏令时回拨时，重复的出生或起卦时刻用 `--fold` 指明，重复的目标时刻用显式 UTC 偏移。真太阳时需安装 `solar-time` 扩展并给出时区和经度。
+
+```sh
+uv run --extra solar-time divination-chart-cli bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --longitude 116.4074 --day-hour-basis apparent_solar
 ```
 
-六爻子命令也提供别名 `sixline`。
+## 发现参数和字段
 
-新参数要求 CLI `0.2.0` 或更高版本。可用 `divination-chart-cli --version` 核对。
-如果远端已更新而 `uvx` 仍命中旧缓存，可刷新 CLI 包后再检查：
-
-```bash
-uvx --refresh-package divination-chart-cli \
-  --from git+https://github.com/wangsquirrel/divination-chart-cli \
-  divination-chart-cli --version
-```
-
-## 安装排盘 Skill
-
-仓库内的
-[`divination-chart`](skills/divination-chart/SKILL.md)
-Skill 会调用本 CLI 生成并解读六爻、八字盘面；后续盘种也会通过同一 Skill 扩展。
-
-在 Codex 中使用内置安装器：
-
-```text
-$skill-installer install https://github.com/wangsquirrel/divination-chart-cli/tree/main/skills/divination-chart
-```
-
-也可以使用跨 Agent 的 `skills` CLI：
-
-```bash
-npx skills add wangsquirrel/divination-chart-cli --global --yes
-```
-
-安装后可这样调用：
-
-```text
-$divination-chart 我想问未来三个月换工作是否合适，请现在起一卦并解读。
-$divination-chart 请按我的出生信息排八字，并分析当前大运和今年趋势。
-```
-
-手动安装时，只需把 `skills/divination-chart` 目录复制或链接到用户级
-`~/.agents/skills/divination-chart`；无需克隆后长期保留整个仓库。
-
-## 开发
-
-当前 CLI 使用 PyPI 发布的底层库，`uv.lock` 记录已验证的 `divicast 0.2.4` 及其
-分发文件哈希。克隆本仓库即可独立开发，不需要 `../divicast`：
-
-```bash
-uv sync --dev --locked
-uv run pytest
+```sh
 uv run divination-chart-cli --version
+uv run divination-chart-cli bazi --help luck-start-method
+uv run divination-chart-cli liuyao --help --all
+uv run divination-chart-cli liuyao --help --json
+uv run divination-chart-cli schema bazi --kind input --section rules
+uv run divination-chart-cli schema liuyao --section lines
+uv run divination-chart-cli schema bazi --kind report --section natal.shensha
+uv run divination-chart-cli schema bazi --kind report --full
 ```
 
-从以前的同版本 editable 联调环境切换时，执行一次
-`uv sync --dev --locked --reinstall-package divicast`，确保实际安装来源也切换到 PyPI。
+帮助介绍如何调用命令。`schema` 默认展示 Core 字段概览。完整字段用 `--kind report`，请求参数用 `--kind input`。查询数组结构用 `lines.origin`，读取报告中的值用 `'lines[1].origin'`。查询某种起卦输入用 `--kind input --section casting.coin_counts`。完整输入 Schema 描述静态约束，跨参数条件还会在接收请求时校验。
 
-验证当前源码的一次性调用：
+## JSON 请求
 
-```bash
-uvx --from . divination-chart-cli liuyao \
-  --year 2026 --month 2 --day 4 --hour 4 --minute 30 --lines 6 7 8 9 6 7
+`--input FILE` 或 `--input -` 可搭配输出选项，不混用其他起盘参数。MCP 的 `request` 直接接收同一对象。规则关闭值在 CLI 写作 `off`，JSON 中使用 `null`。
+
+```json
+{"birth":{"at":"1995-08-15T14:30","gender":"male","timezone":"Asia/Shanghai"},"rules":{"day_rollover":"00:00"},"query":{"target_at":"2026-07-19T00:00","cycle_count":3}}
 ```
 
-确需联合开发底层时，可临时使用 `uvx --with ../divicast --from . ...`，或在临时环境中
-覆盖依赖；不要把本机路径写回默认依赖和锁文件。分发依赖始终指向正式版本。
-修改本地源码不会自动更新远端 Git 安装来源，需另行提交和推送。
+```json
+{"time":{"month_day":["卯","丙辰"]},"casting":{"method":"hexagram","origin":"遁","variant":"同人"},"yongshen":"hidden:2"}
+```
 
-排盘算法基准已迁入 `divicast/tests/test_sixline_contract.py`，其中维护独立来源的
-64 卦表、4096 种组合及历法边界。这里保留真实 CLI 进程、错误通道、参数互斥、
-日界选择，以及 CLI 与底层标准 JSON 一致性的集成测试。分工见 [tests/README.md](tests/README.md)。
+```sh
+echo '{"time":{"at":"now"},"casting":{"method":"random","kind":"coins"}}' | uv run divination-chart-cli liuyao --input -
+```
+
+排盘和查阅成功时 stdout 只输出一个 JSON 值。失败时 stdout 为空，stderr 返回含 `error.code` 和 `error.message` 的 JSON，适用时附带 `field` 或 `hint`。错误输入返回 2，文件、依赖和运行错误返回 1。
+
+随机起卦完成后，若所选用神或字段不存在，或保存失败，错误中的 `error.replay` 可直接传给 `liuyao --input -` 或 MCP 的 `request`。它保留原时间、规则和六个爻值，去掉无效用神，按已知爻值重新装盘。请保留原起卦方式记录，勿再次随机起卦。
+
+## MCP
+
+普通安装不加载 FastMCP。使用 `mcp` 扩展启动独立入口，默认 stdio，HTTP 默认仅监听本机。
+
+```sh
+uv run --extra mcp divination-chart-mcp
+uv run --extra mcp divination-chart-mcp --transport streamable-http --port 8000
+uv run --extra mcp divination-chart-mcp --transport sse
+```
+
+ASGI 入口为 `divination_chart_cli.asgi:app`。提供 `bazi`、`liuyao`、`show` 和 `schema` 工具。排盘默认返回 Core，`full=true` 返回标准报告。客户端保留完整对象后可传给 `show(report=...)`，每次查阅需回传完整报告。服务端不保存盘面或读取客户端路径。
+
+只查一项时，可在排盘请求中直接指定 `section`，返回 `{"path": ..., "value": ...}`，或用 `line` 查询六爻。随机起卦的这两种局部结果额外包含 `replay`，将它传给 `liuyao` 的 `request` 即可按原时刻和爻值继续查询。要保留完整的铜钱或蓍草来源记录，请首次请求完整报告。
+
+## Skill 与验证
+
+使用 [Skill](skills/divination-chart/SKILL.md) 及其引用的两份指南，安装时保持目录完整，并选用与 CLI 一致的仓库提交。独立运行可用 `uvx --from git+https://github.com/wangsquirrel/divination-chart-cli@<ref> divination-chart-cli`，将 `<ref>` 替换成实际发布的版本标签或提交号。仅本地修改时请用仓库路径验证。
+
+[测试分工与命令](tests/README.md)涵盖 CLI、MCP、输入和输出的一致性。

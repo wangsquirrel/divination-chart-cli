@@ -1,0 +1,30 @@
+name: Test CLI and MCP
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        extras: [base, all]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v4
+      - name: Install locked dependencies
+        run: |
+          if [ "${{ matrix.extras }}" = "all" ]; then
+            uv sync --locked --dev --all-extras
+          else
+            uv sync --locked --dev
+          fi
+      - run: uv run --no-sync python -m pytest
+      - run: uv build
+      - name: Exercise the installed console script
+        run: |
+          uv run --no-project --isolated --with dist/*.whl divination-chart-cli bazi --birth 1990-08-15T14:00 --gender male
+          uv run --no-project --isolated --with dist/*.whl divination-chart-cli liuyao --month-day 卯 丙辰 --origin 遁 --variant 同人

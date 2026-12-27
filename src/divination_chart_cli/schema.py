@@ -1,0 +1,258 @@
+"""Schemas for requests and reports, plus a projection using the same keys as Core."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from functools import lru_cache
+from typing import Any, Literal
+
+from divicast.birth_chart import BirthChartReport
+from divicast.sixline import SixLineReport
+
+from .requests import BaziRequest, LiuyaoRequest
+from .views import CORE, Document, QueryError, Selection, System, ViewMeta, system_of
+
+SchemaKind = Literal["input", "core", "report"]
+REQUESTS: dict[System, type[BaziRequest | LiuyaoRequest]] = {
+    "bazi": BaziRequest,
+    "liuyao": LiuyaoRequest,
+}
+REPORTS: dict[System, type[BirthChartReport | SixLineReport]] = {
+    "bazi": BirthChartReport,
+    "liuyao": SixLineReport,
+}
+_DESCRIPTIONS = {
+    "birth": "出生时间、性别及时间依据",
+    "lunar_date": "指定时区时按东八区历法时间显示。出生时柱见 natal.pillars.hour.ganzhi，流时柱见 flow.pillars.hour.ganzhi。",
+    "start_age": "起运表龄，按年份编号计算。实际交运时刻见 start_at。",
+    "start_offset": "出生到起运的折算间隔，与表龄 start_age 分开读取。",
+    "rules": "本盘实际计算规则",
+    "natal": "原局四柱、月令、五行、通根与干支关系",
+    "flow": "指定时刻的岁运及动态关系",
+    "period": "立春流年、交运分段和十二节月",
+    "luck": "起运与大运表",
+    "heuristic_analysis": "显式请求的启发式分析，仅供参考",
+    "casting": "卦象输入来源与取数依据",
+    "line_values": "六个标准爻值，从初到上",
+    "origin": "本卦或本爻",
+    "variant": "之卦或其同位爻，只有明动时为化爻",
+    "lines": "从初爻到上爻的六个位置",
+    "changes": "仅明动，按 position 对应 lines",
+    "calendar": "起卦时间、干支、月建、日辰和旬空",
+    "shensha": "神煞依据及命中",
+    "relations": "关系和参与位置",
+    "yongshen": "显式指定的用神和衍生关系",
+    "position": "传统爻位，初爻为 1",
+    "is_changed": "是否明动",
+    "fushen": "伏神，无则为 null",
+    "flying_to_hidden": "飞神对同位伏神的作用",
+    "liushen": "六神",
+    "line_type": "老少阴阳",
+    "value": "标准爻值或关系参与值",
+    "meta": "视图版本、数据来源与可查询章节",
+    "additional_details": "完整报告的部分详情入口。嵌套字段请查 report 结构。",
+    "subject_position": "世爻",
+    "object_position": "应爻",
+    "moving_positions": "明动爻位",
+    "major_cycle": "目标时刻生效的大运",
+    "query": "要计算的附加章节",
+    "time": "指定时刻或仅提供月支和日柱",
+    "pillars": "按年、月、日、时排列的四柱",
+}
+
+
+def _resolve(node: Document, defs: Document) -> Document:
+    if "$ref" in node:
+        target = defs[node["$ref"].rsplit("/", 1)[-1]]
+        return (
+            target
+            | {k: v for k, v in node.items() if k not in ("$ref", "properties")}
+            | (
+                {"allOf": [*target.get("allOf", []), {"properties": node["properties"]}]}
+                if "properties" in node
+                else {}
+            )
+        )
+    return node
+
+
+def _project_schema(node: Document, mask: Selection | None, defs: Document, name: str = "") -> Document:
+    if mask is None:
+        return node
+    spec = _resolve(node, defs)
+    if "anyOf" in spec:
+        return spec | {"anyOf": [_project_schema(part, mask, defs, name) for part in spec["anyOf"]]}
+    if spec.get("type") == "array":
+        if "prefixItems" in spec:
+            return spec | {
+                "prefixItems": [_project_schema(item, mask, defs, name) for item in spec["prefixItems"]]
+            }
+        return spec | {"items": _project_schema(spec["items"], mask, defs, name)}
+    if spec.get("type") == "null":
+        return spec
+    properties = {
+        key: _project_schema(spec["properties"][key], child, defs, key) for key, child in mask.items()
+    }
+    if spec.get("title") == "PillarDetails":
+        spec = spec | {"description": "单柱摘要，十神以原局日主为参照。完整单柱见 report。"}
+    if spec.get("title") == "BranchRelation" and name in ("month", "day", "back"):
+        direction = {"month": "月建对爻", "day": "日辰对爻", "back": "化爻对本爻"}[name]
+        desc = f"{direction}的作用。生克从作用方读取，“被生”表示作用方受生。"
+        spec = spec | {"description": desc}
+        properties["element"] = properties["element"] | {"description": desc}
+    return spec | {
+        "properties": properties,
+        "required": [k for k in spec.get("required", []) if k in properties],
+    }
+
+
+def _with_definitions(spec: Document, defs: Document) -> Document:
+    """Keep only reachable definitions when selecting a subtree or projecting a view."""
+    used: Document = {}
+
+    def visit(obj: Any) -> None:
+        if isinstance(obj, dict):
+            if "$ref" in obj:
+                key = obj["$ref"].rsplit("/", 1)[-1]
+                if key not in used:
+                    used[key] = defs[key]
+                    visit(used[key])
+            for v in obj.values():
+                visit(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                visit(v)
+
+    visit(spec)
+    return spec | ({"$defs": used} if used else {})
+
+
+@lru_cache(maxsize=6)
+def _schema(system: System, kind: SchemaKind) -> Document:
+    if kind == "input":
+        return REQUESTS[system].model_json_schema()
+    raw = REPORTS[system].json_schema()
+    if kind == "report":
+        return raw
+    defs = raw.pop("$defs")
+    core = _project_schema(raw, CORE[system], defs)
+    meta = ViewMeta.model_json_schema(mode="serialization")
+    defs.update(meta.pop("$defs", {}))
+    meta["properties"]["system"] = {"const": system}
+    core["properties"] = {"meta": meta, **core["properties"]}
+    core["required"].append("meta")
+    core["title"] = system + " core"
+    core["description"] = "精简视图。字段路径来自 divicast 完整报告，未展示的字段可从存档查看。"
+    return _with_definitions(core, defs)
+
+
+def _unwrap(node: Document, defs: Document) -> Document:
+    node = _resolve(node, defs)
+    if "anyOf" in node:
+        options = [x for x in node["anyOf"] if x.get("type") != "null"]
+        if len(options) == 1:
+            return _unwrap(options[0], defs)
+    return node
+
+
+def _brief(name: str, node: Document, defs: Document) -> Document:
+    shape = _unwrap(node, defs)
+    result: Document = {
+        k: shape[k]
+        for k in ("type", "enum", "const", "minimum", "maximum", "minItems", "maxItems")
+        if k in shape
+    }
+    if len(result.get("enum", [])) > 12:
+        result["enum_count"] = len(result.pop("enum"))
+    if "default" in node:
+        result["default"] = node["default"]
+    if "anyOf" in node and any(x.get("type") == "null" for x in node["anyOf"]):
+        result["nullable"] = True
+    if "discriminator" in shape:
+        result["methods"] = list(shape["discriminator"]["mapping"])
+    if "prefixItems" in shape:
+        result["prefixItems"] = [_brief("", item, defs) for item in shape["prefixItems"]]
+    if "anyOf" in shape:
+        alternatives = [_resolve(s, defs) for s in shape["anyOf"] if s.get("type") != "null"]
+        result["alternatives"] = [s.get("title", s.get("const", s.get("type"))) for s in alternatives]
+    desc = node.get("description") or _DESCRIPTIONS.get(name) or shape.get("description")
+    if desc:
+        result["description"] = desc
+    return result
+
+
+def describe(
+    system: System, kind: SchemaKind = "core", path: str | None = None, full: bool = False
+) -> Document:
+    root = _schema(system, kind)
+    defs = root.get("$defs", {})
+    if not path and full:
+        return deepcopy(root)
+    node = root
+    if path is not None:
+        for name in path.split("."):
+            parent = _unwrap(node, defs)
+            if parent.get("type") == "array":
+                if not isinstance(parent.get("items"), dict):
+                    raise QueryError("SECTION_NOT_FOUND", "该数组没有可按名称查询的子字段", path)
+                parent = _unwrap(parent["items"], defs)
+            if "anyOf" in parent:
+                choices = [_resolve(opt, defs) for opt in parent["anyOf"]]
+                parent = next((c for c in choices if name in c.get("properties", {})), parent)
+            if name in parent.get("properties", {}):
+                node = parent["properties"][name]
+            elif name in parent.get("discriminator", {}).get("mapping", {}):
+                node = {"$ref": parent["discriminator"]["mapping"][name]}
+            else:
+                hint = None
+                if "[" in path:
+                    hint = "查询结构时省略数组下标，如 lines.origin"
+                elif kind == "core":
+                    hint = "完整字段可用 kind=report 查询，CLI 使用 --kind report"
+                raise QueryError("SECTION_NOT_FOUND", "该结构未定义指定字段", path, hint)
+    if full:
+        return deepcopy(_with_definitions(node, defs))
+    shape = _unwrap(node, defs)
+    if shape.get("type") == "array" and isinstance(shape.get("items"), dict):
+        shape = _unwrap(shape["items"], defs)
+    result = {
+        "system": system,
+        "kind": kind,
+        "path": path or "$",
+        **_brief((path or "").split(".")[-1], node, defs),
+    }
+    if "methods" in result and path:
+        result["hint"] = f"在路径后加方法名查询字段，如 {path}.{result['methods'][0]}"
+    if "anyOf" in shape and not "properties" in shape:
+        # Document fields of both the timed and the month/day input branches.
+        variants = [_resolve(alt, defs) for alt in shape["anyOf"]]
+        result["variants"] = {
+            item["title"]: {
+                k: dict(_brief(k, v, defs), required=k in item.get("required", []))
+                for k, v in item["properties"].items()
+            }
+            for item in variants
+            if "properties" in item and "title" in item
+        }
+        if not result["variants"]:
+            result.pop("variants")
+    if "properties" in shape:
+        result["fields"] = {
+            k: dict(_brief(k, v, defs), required=k in shape.get("required", []))
+            for k, v in shape["properties"].items()
+        }
+    return result
+
+
+def validate_saved(report: Document) -> None:
+    from jsonschema import Draft202012Validator
+
+    if not isinstance(report, dict) or "meta" in report:
+        raise QueryError("INVALID_REPORT", "show 需要 --save 或 --full 生成的完整报告")
+    system = system_of(report)
+    spec = _schema(system, "report")
+    if report.get("schema_version") != spec["properties"]["schema_version"]["const"]:
+        raise QueryError("UNSUPPORTED_SCHEMA", "未知报告版本", "schema_version")
+    error = next(Draft202012Validator(spec).iter_errors(report), None)
+    if error is not None:
+        raise QueryError("INVALID_REPORT", "存档不符合完整报告结构", error.json_path)
