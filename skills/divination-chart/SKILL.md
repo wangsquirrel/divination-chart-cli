@@ -5,7 +5,7 @@ description: 使用 Divicast CLI 或 MCP 排八字、查原局大运流年、起
 
 # 用 Divicast 获取盘面
 
-先判断用户要排新盘、查看已有盘面，还是补算另一个时期。已有完整报告时先复用。只追问会影响结果且缺失的输入。
+先区分新排盘、查阅旧结果和继续计算。只追问会影响结果且缺失的输入。
 
 | 任务 | 命令 | 按需参考 |
 |---|---|---|
@@ -16,7 +16,7 @@ description: 使用 Divicast CLI 或 MCP 排八字、查原局大运流年、起
 
 ## 调用
 
-本指南对应 `divination-chart-cli` 0.3.x 和 `divicast` 0.3.x。首次使用先检查 `divination-chart-cli --version`。仓库内开发使用 `uv run divination-chart-cli`。独立安装可用 `uvx --from git+https://github.com/wangsquirrel/divination-chart-cli@<ref> divination-chart-cli`，将 `<ref>` 换成安装本 Skill 的同一提交或标签。版本不符时说明问题，勿猜测旧参数含义。
+先用 `divination-chart-cli --version` 核对 Core 视图版本 `view_version` 为 `1.1`。仓库内用 `uv run divination-chart-cli`。未安装 CLI 时，可把下文命令前缀换成 `uvx --from git+https://github.com/wangsquirrel/divination-chart-cli@<ref> divination-chart-cli`，将 `<ref>` 换成安装本 Skill 的同一提交或标签。
 
 ```sh
 divination-chart-cli bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --at now
@@ -28,12 +28,12 @@ divination-chart-cli liuyao --at 2026-07-19T16:30 --timezone Asia/Shanghai --lin
 ## 按需取数
 
 1. 用户给出地点和当地钟表时间时，用 `--timezone` 指定当地时区，让程序处理时差和历史夏令时。仅当时间已换算为排盘时间时才省略时区，避免重复换算。`now` 未指定时区时取北京时间。时间不精确且可能跨日、时辰或交节时，保留不确定性。
-2. 先看默认的 Core。预计用户会继续查询同一盘面，或本次要随机起卦时，首次排盘加 `--save FILE`，用独立文件名保存完整报告。不要在共享位置长期保存出生信息。
-3. `meta.available_sections` 列出已计算章节，`meta.additional_details` 只列部分详情入口。用 `show FILE --list`、`show FILE --section natal.shensha` 或 `show FILE --line 2` 查原盘。查完整字段用 `schema liuyao --kind report --section lines.origin`，查结构时省略数组下标。
-4. `show` 只读 `--save` 或 `--full` 生成的完整报告，不能传 Core 或 `--input` 的请求 JSON。Core 省略的字段先查存档，未计算的时段用原始输入和规则补算。读取旧盘不得重摇。`null` 表示未知或不适用，空数组表示没有对应项。
-5. 只采用退出码为 0 的 JSON。错误时根据 stderr 的 `error.code`、`field`、`message` 核对输入。若有 `error.replay`，将该对象作为六爻请求复用本次爻值。不要为绕过错误改用随机方式。
+2. 首次排盘默认取 Core，保留顶层 `replay`。后续用原盘种的 `--from-replay JSON`，只传该字段的值。可用 `--from-replay -` 从标准输入传入，避免将出生信息写入命令历史。无需存文件，随机卦不得重摇。
+3. 单项用 `--section PATH`，单爻用 `--line N`。多项用 `--select PATH...` 从 Core 取字段，数组省略下标。需要完整字段用 `--full --select`，路径见 `schema <盘种> --kind report`。局部查询后继续保留已有的 replay。
+4. 已有完整报告用 `show FILE` 只读查阅。需要留存原始记录时才用 `--save FILE`。Core 和请求不能交给 `show`。`null` 表示未知或不适用，空数组表示没有对应项。
+5. 只采用退出码为 0 的结果。失败时检查 stderr 的错误码和提示。有 `error.replay` 表示已起卦，用它继续查询。
 
-使用 MCP 时，`request` 对应 CLI 的 `--input` 请求。已知所需字段时直接传 `section` 或 `line`。要保存原盘，首次用 `full=true`，由客户端保留完整对象。`show(report=...)` 每次都要传回整份报告，不能传本地路径。随机卦的局部结果附 `replay`，追问时将其作为 `request`，勿重摇或重新取 `now`。
+使用 MCP 时，将 `replay` 原样传给同名工具的 `request`，另传 `query` 替换八字查询，或传 `yongshen` 更换六爻用神。`select` 接收路径数组。`show` 只接受完整报告对象，不读取本地文件。
 
 ## 如何回答
 

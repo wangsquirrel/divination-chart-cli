@@ -19,7 +19,8 @@ def chart(options=""):
 def test_natal_only_and_explicit_heuristics():
     data = chart()
     CORE.validate(data)
-    assert set(data) == {"meta", "birth", "rules", "natal"}
+    assert set(data) == {"meta", "replay", "birth", "rules", "natal"}
+    assert data["replay"] == {"birth": {"at": "1990-08-15T14:00", "gender": "male"}}
     assert data["natal"]["pillars"]["month"]["ganzhi"] == "甲申"
     assert data["natal"]["day_master"] == "壬"
     assert data["rules"]["day_rollover"] == "00:00"

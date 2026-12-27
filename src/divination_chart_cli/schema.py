@@ -30,6 +30,8 @@ _DESCRIPTIONS = {
     "natal": "原局四柱、月令、五行、通根与干支关系",
     "flow": "指定时刻的岁运及动态关系",
     "period": "立春流年、交运分段和十二节月",
+    "periods": "按立春年排序的年度摘要，保留交运分段和逐段关系。流月详情用单年查询。",
+    "replay": "可直接重放的精简请求。只在新排盘时返回，时间和卦象已固定。",
     "luck": "起运与大运表",
     "heuristic_analysis": "显式请求的启发式分析，仅供参考",
     "casting": "卦象输入来源与取数依据",
@@ -127,6 +129,24 @@ def _with_definitions(spec: Document, defs: Document) -> Document:
     return spec | ({"$defs": used} if used else {})
 
 
+def _replay_schema(system: System, defs: Document) -> Document:
+    # Input rules have defaults; report rules are required. Never let their $defs collide.
+    request = REQUESTS[system].model_json_schema(ref_template="#/$defs/Replay{model}")
+    inputs = request.pop("$defs")
+    if system == "bazi":
+        instant = inputs["BaziQuery"]["properties"]["target_at"]
+    else:
+        instant = inputs["CastTime"]["properties"]["at"]
+        casting = request["properties"]["casting"]
+        random = casting["discriminator"]["mapping"].pop("random")
+        casting["oneOf"] = [v for v in casting["oneOf"] if v.get("$ref") != random]
+    instant["anyOf"] = [v for v in instant["anyOf"] if v.get("const") != "now"]
+    instant["description"] = "本次实际时刻"
+    defs.update({f"Replay{k}": v for k, v in inputs.items()})
+    request["description"] = _DESCRIPTIONS["replay"]
+    return request
+
+
 @lru_cache(maxsize=6)
 def _schema(system: System, kind: SchemaKind) -> Document:
     if kind == "input":
@@ -135,14 +155,21 @@ def _schema(system: System, kind: SchemaKind) -> Document:
     if kind == "report":
         return raw
     defs = raw.pop("$defs")
+    if system == "bazi":
+        raw["properties"]["periods"] = {
+            "type": "array",
+            "items": raw["properties"]["period"],
+            "minItems": 1,
+        }
+        raw.setdefault("allOf", []).append({"not": {"required": ["period", "periods"]}})
     core = _project_schema(raw, CORE[system], defs)
     meta = ViewMeta.model_json_schema(mode="serialization")
     defs.update(meta.pop("$defs", {}))
     meta["properties"]["system"] = {"const": system}
-    core["properties"] = {"meta": meta, **core["properties"]}
+    core["properties"] = {"meta": meta, "replay": _replay_schema(system, defs), **core["properties"]}
     core["required"].append("meta")
     core["title"] = system + " core"
-    core["description"] = "精简视图。字段路径来自 divicast 完整报告，未展示的字段可从存档查看。"
+    core["description"] = "排盘的精简视图附 replay。只读存档时仅展示报告中已有的数据。"
     return _with_definitions(core, defs)
 
 
@@ -207,6 +234,8 @@ def describe(
                 hint = None
                 if "[" in path:
                     hint = "查询结构时省略数组下标，如 lines.origin"
+                elif system == "bazi" and (path == "periods" or path.startswith("periods.")):
+                    hint = "多流年的单项详情见 schema bazi --kind report --section period"
                 elif kind == "core":
                     hint = "完整字段可用 kind=report 查询，CLI 使用 --kind report"
                 raise QueryError("SECTION_NOT_FOUND", "该结构未定义指定字段", path, hint)

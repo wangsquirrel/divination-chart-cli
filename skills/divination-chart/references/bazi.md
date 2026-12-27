@@ -3,9 +3,11 @@
 先确认公历出生时间、性别及时间口径。缺少时辰时不要补成零点。`male` 为男，`female` 为女。
 
 ```sh
-divination-chart-cli bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --at now --save birth.json
-divination-chart-cli show birth.json --section flow.major_cycle
+divination-chart-cli bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai
+divination-chart-cli bazi --from-replay '{"birth":{"at":"1995-08-15T14:30","gender":"male","timezone":"Asia/Shanghai"}}' --flow-years 2021 2026-2028
 ```
+
+直接重放复现上次计算，原来的 `now` 已固定。追加任何查询参数时整体替换原 `query`，本轮需要的查询一起传。出生信息和规则沿用原值。只变更取数方式不会改变计算范围。
 
 ## 按问题选择参数
 
@@ -15,10 +17,13 @@ divination-chart-cli show birth.json --section flow.major_cycle
 | 当前或指定时刻 | `--at now` 或 `--at 2026-07-19T16:00` | `flow.phase`、`flow.major_cycle`、`flow.pillars` |
 | 多步大运 | `--cycles 8` | `luck.start`、`luck.major_cycles` |
 | 完整立春流年 | `--flow-year 2026` | `period.annual`、`period.segments`、`period.months` |
+| 比较多个年份 | `--flow-years 2021 2026-2028` | `periods[].annual`、`periods[].segments` |
 | 至流日的动态关系 | `--at TIME --relations-through flow_day` | `flow.relations.events` |
 | 需要库内的评分或候选格局 | 显式加 `--analysis` | `heuristic_analysis.geju.candidate` 与 `basis` |
 
-三种时间查询可以组合。看一个时点无需先请求整张大运表。公历年初可能尚未到立春，查“当前流年”应先看 `flow.flow_year`。年内可能交运，按 `flow.major_cycle` 或 `period.segments` 的起止时刻判断，区间含起点、不含终点。流月边界看 `period.months[].start.at`。
+单年和多年二选一，均可组合时点和大运查询。比较时用 `--select periods.annual.year periods.annual.pillar periods.segments`。年内可能交运，需核对各段起止时间和关系。深入某年时重放并改用 `--flow-year YEAR` 取十二节月。
+
+公历年初可能尚未到立春，查“当前流年”应先看 `flow.flow_year`。按 `flow.major_cycle` 或 `period.segments` 的起止时刻判断大运，区间含起点、不含终点。流月边界看 `period.months[].start.at`。
 
 ## 时间与规则
 
@@ -31,5 +36,5 @@ divination-chart-cli show birth.json --section flow.major_cycle
 ## 读取与解释
 
 - 四柱用 `natal.pillars.{year,month,day,hour}.ganzhi`。月支藏干、十神和星运看对应柱的 `hidden_stems`、`ten_god`、`day_master_stage`。对照 `natal.solar_month`、`roots`、`elements` 和 `relations`。
-- 需要命宫、胎元、神煞或完整单柱时，用 `show birth.json --section natal.pillars.month` 等查询。只看某项也可以在起盘命令上直接用 `--section`。
+- 需要命宫、胎元和神煞时，用 `--full --select natal.minggong natal.taiyuan natal.shensha`。只查完整月柱可用 `--section natal.pillars.month`。
 - 干支组合不等同于合化。启发式分值只反映库的权重，不能当作置信度或直接替代解读。根据用户要求再说明取法及分歧。

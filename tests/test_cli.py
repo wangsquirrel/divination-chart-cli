@@ -69,14 +69,16 @@ def test_process_reports_and_precise_target(tmp_path):
         assert not path.stat().st_mode & 0o077
     text = path.read_text()
     doc = json.loads(text)
-    assert "meta" not in doc
+    assert "meta" not in doc and "replay" not in doc
     assert doc["birth"]["time_context"] is None
     assert success("show - --full", text) == doc
     assert success(f"show {path} --section natal.shensha") == doc["natal"]["shensha"]
     assert success(f"show {path} --section natal.minggong") == doc["natal"]["minggong"]
     assert success(f"show {path} --section birth.time_context") is None
     assert "flow" in success(f"show {path} --list")["available_sections"]
-    assert success(f"show {path}") == success(BIRTH + " --at 2026-07-19T00:00")
+    fresh = success(BIRTH + " --at 2026-07-19T00:00")
+    assert fresh.pop("replay") == data["replay"]
+    assert success(f"show {path}") == fresh
     for options, code in [
         (BIRTH + f" --save {path}", "FILE_EXISTS"),
         (f"show {path} --section period", "SECTION_NOT_REQUESTED"),
@@ -212,8 +214,8 @@ def test_failure_channels_and_no_implicit_draw(monkeypatch, capsys):
         "liuyao --at now --random coins --random yarrow",
         "liuyao --at now --random coins --origin 乾",
         "liuyao --at now --random coins --line 1 --full",
-        "liuyao --at now --random coins --line 1",
-        "liuyao --at now --random coins --section origin.full_name",
+        "liuyao --at now --random coins --line 1 --select lines",
+        "liuyao --at now --random coins --section origin.full_name --select origin",
         "liuyao --at now --random coins --coin-side back",
         "liuyao --at now --random coins --numbers 1 2",
     ],
@@ -234,7 +236,10 @@ def test_saved_schema_and_cli_choices_are_discoverable():
     assert "month_day" in describe("liuyao", "input", "time")["variants"]["MonthDayInput"]
     args = json.loads(cli._invoke(["bazi", "--help", "--json"]))
     gender = next(x for x in args["options"] if "--gender" in x["flags"])
-    assert gender["choices"] == ["male", "female"] and gender["required_unless"] == "--input"
+    assert gender["choices"] == ["male", "female"] and gender["required_unless"] == [
+        "--input",
+        "--from-replay",
+    ]
     rule = json.loads(cli._invoke(["bazi", "--help", "month-commander", "--json"]))["options"][0]
     assert rule["default"] == "off" and "san_ming_tong_hui" in rule["choice_help"]
     assert "off" in rule["choices"]
@@ -255,7 +260,7 @@ def test_schema_help_and_section_discovery():
         describe("liuyao", "core", "lines[0].origin")
     assert "lines.origin" in error.value.hint
     assert "casting." in describe("liuyao", "input", "casting")["hint"]
-    assert "--save" in cli._invoke(["liuyao", "--help", "random"])
+    assert "replay" in cli._invoke(["liuyao", "--help", "random"])
 
 
 def test_random_failed_section_can_be_replayed_with_actual_instant(tmp_path):
@@ -278,17 +283,29 @@ def test_random_failed_section_can_be_replayed_with_actual_instant(tmp_path):
     assert "yongshen" in replayed
 
 
-def test_random_partial_json_input_requires_save_and_keeps_same_cast(tmp_path):
+def test_random_partial_json_input_can_replay_with_or_without_save(tmp_path):
     request = json.dumps({"time": {"at": "now"}, "casting": {"method": "random", "kind": "yarrow"}})
     args = "liuyao --input - --line 3"
-    failure = run(args, request)
-    assert failure.returncode == 2 and not failure.stdout
-    error = json.loads(failure.stderr)["error"]
-    assert error["field"] == "save" and "replay" not in error
+    first = success(args, request)
+    replay = first.pop("replay")
+    assert success("liuyao --from-replay - --line 3", json.dumps(replay)) == first
     path = tmp_path / "chart.json"
     result = success(f"{args} --save {path}", request)
+    assert result.pop("replay")["casting"]["values"] == read_document(str(path))["line_values"]
     assert result == success(f"show {path} --line 3")
     assert read_document(str(path))["casting"]["input_format"] == "random_yarrow"
+
+
+def test_replay_value_crosses_processes_with_no_report_file():
+    original = success(BIRTH + " --at now --cycles 3")
+    value = json.dumps(original["replay"])
+    assert success("bazi --from-replay -", value) == original
+    follow = success("bazi --from-replay - --flow-years 2026-2027 2021 --select periods.annual.year", value)
+    assert follow == {"periods": [{"annual": {"year": n}} for n in [2021, 2026, 2027]]}
+    request = success("liuyao --at now --random coins --section replay")
+    result = success("liuyao --from-replay - --yongshen origin:3", json.dumps(request))
+    assert result["replay"] == {**request, "yongshen": "origin:3"}
+    assert result["line_values"] == request["casting"]["values"]
 
 
 @pytest.mark.parametrize(

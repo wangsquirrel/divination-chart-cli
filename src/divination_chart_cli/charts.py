@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
-from divicast.birth_chart import BirthChart, BirthChartReport, Gender
+from divicast.birth_chart import BirthChart, Gender
 from divicast.entities.ganzhi import SixtyJiazi
 from divicast.entities.pillars import FourPillars
 from divicast.entities.wuxing import Wuxing
@@ -71,7 +71,7 @@ def _clock_errors(field: str) -> Iterator[None]:
         raise
 
 
-def generate_bazi(request: BaziRequest) -> BirthChartReport:
+def generate_bazi(request: BaziRequest) -> Document:
     birth, query = request.birth, request.query
     gender = Gender.Male if birth.gender == "male" else Gender.Female
     dt = _moment(birth.at, birth.timezone, "birth.at")
@@ -87,13 +87,21 @@ def generate_bazi(request: BaziRequest) -> BirthChartReport:
             # Resolve in the birth zone. A repeated target hour needs an explicit offset.
             with _clock_errors("query.target_at"):
                 target = TimeContext.from_local_time(target, timezone=birth.timezone).instant_utc
-    return chart.report(
+    report = chart.report(
         target_dt=target,
         cycle_count=query.cycle_count,
         flow_year=query.flow_year,
         relations_through=query.relations_through,
         include_analysis=query.include_analysis,
-    )
+    ).to_dict()
+    if query.flow_years:
+        # Keep one chart and its cached timeline. Each period owns its real transfer
+        # boundaries and relations, even when adjacent years share a major cycle.
+        timeline = chart.luck
+        if query.flow_years[0] < timeline.birth_flow_year:
+            raise QueryError("INVALID_ARGUMENT", "查询年份不能早于出生所在的立春年", "query.flow_years")
+        report["periods"] = [timeline.period(year).to_dict() for year in query.flow_years]
+    return report
 
 
 def _calendar(clock: CastTime | MonthDayInput) -> dict[str, Any]:
@@ -161,16 +169,28 @@ def _select(chart: DivinatorySymbol, selector: str) -> Wuxing | LineInHexagram:
     return match
 
 
-def replay_request(
+def _liuyao_replay(
     request: LiuyaoRequest, values: Sequence[int], cast_at: str | None, *, keep_yongshen: bool = True
 ) -> Document:
-    """Use the drawn lines and actual instant, preserving the caller's calendar and rules."""
-    replay = request.model_dump(mode="json", exclude={"casting", "yongshen"})
-    replay["casting"] = {"method": "lines", "values": list(values)}
+    replay = request.model_dump(mode="json", exclude_defaults=True)
+    if isinstance(request.casting, RandomCast):
+        replay["casting"] = {"method": "lines", "values": list(values)}
     if replay["time"].get("at") == "now":
         replay["time"]["at"] = cast_at
-    if keep_yongshen and request.yongshen is not None:
-        replay["yongshen"] = request.yongshen
+    if not keep_yongshen:
+        replay.pop("yongshen", None)
+    return replay
+
+
+def replay_request(request: BaziRequest | LiuyaoRequest, report: Document) -> Document:
+    """Serialize the actual request. Omit defaults, but keep explicit rule overrides, including null."""
+    if isinstance(request, LiuyaoRequest):
+        return _liuyao_replay(request, report["line_values"], report["calendar"]["cast_at"])
+    replay = request.model_dump(mode="json", exclude_defaults=True)
+    if request.query.target_at == "now":
+        replay["query"]["target_at"] = report["flow"]["target_at"]
+    if request.query.relations_through == "flow_month":
+        replay["query"].pop("relations_through")
     return replay
 
 
@@ -182,7 +202,7 @@ def report_data(request: BaziRequest | LiuyaoRequest | Document) -> Iterator[Doc
         yield request
         return
     if isinstance(request, BaziRequest):
-        yield generate_bazi(request).to_dict()
+        yield generate_bazi(request)
         return
 
     chart = _cast(request)
@@ -194,7 +214,7 @@ def report_data(request: BaziRequest | LiuyaoRequest | Document) -> Iterator[Doc
     except (ValueError, OSError) as exc:
         if not isinstance(request.casting, RandomCast):
             raise
-        replay = replay_request(
+        replay = _liuyao_replay(
             request,
             chart.line_values,
             chart.cast_at.isoformat() if chart.cast_at is not None else None,

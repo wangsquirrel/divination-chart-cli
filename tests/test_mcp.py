@@ -49,7 +49,9 @@ def test_mcp_and_cli_share_output(tmp_path):
                     assert data == json.loads(response.content[0].text)
                     assert response.data == data
                 brief = await client.call_tool("show", {"report": data})
-                assert brief.structured_content == json.loads(_invoke([system, "--input", str(p)]))
+                fresh = json.loads(_invoke([system, "--input", str(p)]))
+                assert fresh.pop("replay") == request
+                assert brief.structured_content == fresh
                 path = "flow.target_at" if system == "bazi" else "lines[1].origin.fushen.ganzhi"
                 expected = "2026-07-19T00:00:00" if system == "bazi" else "甲寅"
                 for tool, params in [(system, {"request": request}), ("show", {"report": data})]:
@@ -260,5 +262,60 @@ def test_mcp_random_section_and_line_replay_without_another_draw():
                     assert replay["time"] == time
                 second = await client.call_tool("liuyao", {"request": replay, **selection})
                 assert second.structured_content == fragment
+
+    asyncio.run(verify())
+
+
+def test_mcp_replay_followups_and_projection_match_cli():
+    async def verify():
+        async with Client(create_server()) as client:
+            first = await client.call_tool(
+                "bazi",
+                {
+                    "request": {
+                        "birth": {"at": "1995-08-15T14:30", "gender": "male", "timezone": "Asia/Shanghai"},
+                        "rules": {"minggua": None},
+                        "query": {"target_at": "now", "cycle_count": 4},
+                    }
+                },
+            )
+            request = first.structured_content["replay"]
+            assert request["query"]["target_at"] != "now"
+            assert (
+                await client.call_tool("bazi", {"request": request})
+            ).structured_content == first.structured_content
+            args = {"request": request, "query": {"flow_years": [2028, 2027, 2027]}}
+            response = await client.call_tool("bazi", args)
+            cli_args = ["bazi", "--from-replay", json.dumps(request), "--flow-years", "2027-2028"]
+            assert response.structured_content == json.loads(_invoke(cli_args.copy()))
+            assert response.structured_content["replay"]["query"] == {"flow_years": [2027, 2028]}
+            paths = ["periods.annual.year", "periods.segments.major_cycle.pillar.ganzhi"]
+            subset = await client.call_tool("bazi", {**args, "select": paths})
+            assert subset.structured_content == json.loads(_invoke([*cli_args, "--select", *paths]))
+            for invalid in [
+                {"select": []},
+                {"select": paths, "section": "birth"},
+                {"query": {"flow_years": [True]}},
+                {"query": {"flow_year": 2026, "flow_years": [2027]}},
+            ]:
+                assert (await client.call_tool("bazi", {**args, **invalid}, raise_on_error=False)).is_error
+
+            cast = await client.call_tool(
+                "liuyao",
+                {
+                    "request": {
+                        "time": {"month_day": ["卯", "丙辰"]},
+                        "casting": {"method": "hexagram", "origin": "遁", "variant": "同人"},
+                    }
+                },
+            )
+            follow = {"request": cast.structured_content["replay"], "yongshen": "hidden:2"}
+            full = (await client.call_tool("liuyao", {**follow, "full": True})).structured_content
+            paths = ["yongshen.selected", "lines.origin.fushen.ganzhi", "relations.pairs"]
+            for tool, arguments in [("liuyao", follow), ("show", {"report": full})]:
+                selected = await client.call_tool(tool, {**arguments, "select": paths, "full": True})
+                assert selected.structured_content["yongshen"]["selected"]["position"] == 2
+                assert selected.structured_content["lines"][1]["origin"]["fushen"]["ganzhi"] == "甲寅"
+                assert selected.structured_content["relations"]["pairs"] == full["relations"]["pairs"]
 
     asyncio.run(verify())

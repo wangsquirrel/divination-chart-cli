@@ -1,0 +1,137 @@
+"""Shared query and output choices for the CLI and MCP."""
+
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from typing import Any
+
+from .charts import replay_request, report_data
+from .requests import BaziRequest, LiuyaoRequest, RandomCast
+from .schema import describe
+from .views import (
+    Document,
+    QueryError,
+    Selection,
+    core,
+    inventory,
+    line_details,
+    project,
+    section,
+    system_of,
+)
+
+
+def _mask(paths: Sequence[str]) -> Selection:
+    """Build a projection tree. Selecting a parent covers its children."""
+    result: Selection = {}
+    if not paths:
+        raise QueryError("INVALID_PATH", "请指定至少一个字段", "select")
+    for path in paths:
+        parts = path.split(".")
+        if not all(key.isidentifier() and not key.startswith("_") for key in parts):
+            raise QueryError("INVALID_PATH", "字段用点号分隔，数组省略下标，如 lines.origin", path)
+        parent = result
+        for key in parts[:-1]:
+            branch = parent.setdefault(key, {})
+            if branch is None:
+                break
+            parent = branch
+        else:
+            parent[parts[-1]] = None
+    return result
+
+
+def _check_path(data: Document, path: str, full: bool) -> None:
+    """Validate against real fields, falling back to schema for nulls and empty arrays."""
+    item: Any = data
+    for key in path.split("."):
+        if isinstance(item, list):
+            item = next((v for v in item if v is not None), None)
+        if item is None:
+            system = system_of(data)
+            # Detailed multi-year items have exactly the library's single-period shape.
+            lookup = path.replace("periods.", "period.", 1) if full and path.startswith("periods.") else path
+            describe(system, "report" if full else "core", lookup)
+            return
+        if item is data and key not in data:
+            section(data, key)  # Keep the existing hint for a computation that was not requested.
+        if not isinstance(item, dict) or key not in item:
+            raise QueryError("SECTION_NOT_FOUND", "当前结果中没有该字段", path)
+        item = item[key]
+
+
+def _project_paths(view: Document, report: Document, paths: Sequence[str], mask: Selection) -> Document:
+    for path in paths:
+        try:
+            _check_path(view, path, view is report)
+        except QueryError as exc:
+            if view is report or exc.code != "SECTION_NOT_FOUND":
+                raise
+            try:
+                _check_path(report, path, True)
+            except QueryError:
+                raise exc from None
+            raise QueryError(
+                "SECTION_NOT_FOUND",
+                "该字段只在完整数据中可用",
+                path,
+                "使用 --full --select，MCP 传 full=true 和 select",
+            ) from exc
+    return project(view, mask)
+
+
+@contextmanager
+def query_result(
+    request: BaziRequest | LiuyaoRequest | Document,
+    *,
+    full: bool = False,
+    section_path: str | None = None,
+    select: Sequence[str] | None = None,
+    line: int | None = None,
+    listing: bool = False,
+    saved_to: str | None = None,
+    structured: bool = False,
+) -> Iterator[tuple[Any, Document]]:
+    """Check options before any draw. Keep post-draw selection and saving inside report_data."""
+    if sum((listing, section_path is not None, line is not None, select is not None)) > 1 or (
+        full and (listing or section_path is not None or line is not None)
+    ):
+        raise QueryError("CONFLICTING_ARGUMENTS", "section、select、line、list 互斥，full 只可与 select 组合")
+    if line is not None and (type(line) is not int or not 1 <= line <= 6):
+        raise QueryError("INVALID_ARGUMENT", "爻位必须在 1–6", "line")
+    if (
+        isinstance(request, BaziRequest)
+        and request.query.flow_years
+        and (saved_to is not None or (full and select is None))
+    ):
+        raise QueryError(
+            "CONFLICTING_ARGUMENTS",
+            "多流年查询没有单盘标准报告",
+            "flow_years",
+            "用 --full --select periods 取全部详情，单年存档用 --flow-year YEAR --save FILE",
+        )
+    mask = _mask(select) if select is not None else None
+    random = isinstance(request, LiuyaoRequest) and isinstance(request.casting, RandomCast)
+    with report_data(request) as report:
+        replay = None if isinstance(request, dict) else replay_request(request, report)
+        result: Any
+        if listing:
+            result = inventory(report)
+        elif line is not None:
+            result = line_details(report, line)
+        elif section_path == "replay" and replay is not None:
+            # Allow one calculation to feed --from-replay - directly, even for a random cast.
+            result = {"path": "replay", "value": replay} if structured else replay
+        elif section_path is not None:
+            value = section(report, section_path)
+            result = {"path": section_path, "value": value} if structured or random else value
+        else:
+            result = report if full else core(report, saved_to, replay)
+            if select is not None and mask is not None:
+                result = _project_paths(result, report, select, mask)
+        if (
+            random
+            and section_path != "replay"
+            and (section_path is not None or line is not None or select is not None)
+        ):
+            result["replay"] = replay
+        yield result, report

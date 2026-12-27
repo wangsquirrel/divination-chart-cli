@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+VIEW_VERSION: Literal["1.1"] = "1.1"
+
 type Document = dict[str, Any]
 type System = Literal["bazi", "liuyao"]
 type Selection = dict[str, Selection | None]
@@ -20,6 +22,11 @@ def fields(names: str, **children: Selection) -> Selection:
 _PILLAR = fields("ganzhi ten_god gan_element zhi_element day_master_stage self_stage hidden_stems xun_void")
 _BRIEF = fields("ganzhi ten_god")
 _MAJOR = fields("number start_at end_at", pillar=_BRIEF)
+_YEAR = fields(
+    "start_at end_at",
+    annual=fields("year", pillar=_BRIEF, minor=_BRIEF),
+    segments=fields("start_at end_at phase relations", major_cycle=_MAJOR),
+)
 _BAZI = fields(
     "birth rules heuristic_analysis",
     natal=fields(
@@ -34,12 +41,8 @@ _BAZI = fields(
         minor=_BRIEF,
         pillars=dict.fromkeys(("year", "month", "day", "hour"), _BRIEF),
     ),
-    period=fields(
-        "start_at end_at",
-        annual=fields("year", pillar=_BRIEF, minor=_BRIEF),
-        segments=fields("start_at end_at phase relations", major_cycle=_MAJOR),
-        months=fields("index start end", pillar=_BRIEF),
-    ),
+    period=_YEAR | {"months": fields("index start end", pillar=_BRIEF)},
+    periods=_YEAR,
 )
 _DAY = fields("element same combine clash")
 _LINE = fields("source ganzhi zhi wuxing relative is_void is_month_break is_day_clash", month=_DAY, day=_DAY)
@@ -67,7 +70,7 @@ class ViewMeta(BaseModel):
     model_config = ConfigDict(extra="forbid")
     system: System
     view: Literal["core"]
-    view_version: Literal["1.0"]
+    view_version: Literal["1.1"]
     source_schema_version: str
     library_version: str
     available_sections: list[str]
@@ -111,12 +114,12 @@ def system_of(report: Document) -> System:
     raise QueryError("INVALID_REPORT", "需要完整标准报告，请使用 --save 保存原盘。")
 
 
-def _project(value: Any, mask: Selection | None) -> Any:
+def project(value: Any, mask: Selection | None) -> Any:
     if mask is None or value is None:
         return value
     if isinstance(value, list):
-        return [_project(row, mask) for row in value]
-    return {key: _project(value[key], child) for key, child in mask.items() if key in value}
+        return [project(row, mask) for row in value]
+    return {key: project(value[key], child) for key, child in mask.items() if key in value}
 
 
 def inventory(report: Document) -> Document:
@@ -125,7 +128,9 @@ def inventory(report: Document) -> Document:
     sections = [k for k in report if k not in ("schema_version", "library_version")]
     extra = []
     for key in sections:
-        if key not in mask:
+        if key == "periods":
+            extra.append("periods.months")
+        elif key not in mask:
             extra.append(key)
         elif isinstance(report[key], dict) and (children := mask[key]) is not None:
             extra.extend(f"{key}.{prop}" for prop in report[key] if prop not in children)
@@ -138,15 +143,19 @@ def inventory(report: Document) -> Document:
     }
 
 
-def core(report: Document, saved_to: str | None = None) -> Document:
-    meta = ViewMeta(**inventory(report), view="core", view_version="1.0", saved_to=saved_to)
-    return {"meta": meta.model_dump(exclude_none=True), **_project(report, CORE[meta.system])}
+def core(report: Document, saved_to: str | None = None, replay: Document | None = None) -> Document:
+    meta = ViewMeta(**inventory(report), view="core", view_version=VIEW_VERSION, saved_to=saved_to)
+    result: Document = {"meta": meta.model_dump(exclude_none=True)}
+    if replay is not None:
+        result["replay"] = replay
+    return result | project(report, CORE[meta.system])
 
 
 _MISSING = {
     "luck": "bazi --cycles N",
     "flow": "bazi --at TIME",
     "period": "bazi --flow-year YEAR",
+    "periods": "bazi --flow-years YEARS...",
     "heuristic_analysis": "bazi --analysis",
     "yongshen": "liuyao --yongshen SELECTOR",
     "meihua": "liuyao --time-method meihua",
@@ -189,29 +198,11 @@ def section(report: Document, path: str) -> Any:
     return item
 
 
-def select(
-    report: Document,
-    *,
-    full: bool = False,
-    path: str | None = None,
-    line: int | None = None,
-    listing: bool = False,
-    saved_to: str | None = None,
-) -> Any:
-    if sum((full, path is not None, line is not None, listing)) > 1:
-        raise QueryError("CONFLICTING_ARGUMENTS", "full、section、line、list 只能选一项")
-    if full:
-        return report
-    if listing:
-        return inventory(report)
-    if path is not None:
-        return section(report, path)
-    if line is not None:
-        if system_of(report) != "liuyao" or type(line) is not int or not 1 <= line <= 6:
-            raise QueryError("INVALID_ARGUMENT", "line 只接受六爻爻位 1–6", "line")
-        row = report["lines"][line - 1]
-        if row["position"] != line:
-            raise QueryError("INVALID_REPORT", "报告中的爻位顺序不正确")
-        change = next((x for x in report["changes"] if x["position"] == line), None)
-        return {"line": row, "change": change}
-    return core(report, saved_to)
+def line_details(report: Document, line: int) -> Document:
+    if system_of(report) != "liuyao":
+        raise QueryError("INVALID_ARGUMENT", "仅六爻支持按爻位查询", "line")
+    row = report["lines"][line - 1]
+    if row["position"] != line:
+        raise QueryError("INVALID_REPORT", "报告中的爻位顺序不正确")
+    change = next((x for x in report["changes"] if x["position"] == line), None)
+    return {"line": row, "change": change}
