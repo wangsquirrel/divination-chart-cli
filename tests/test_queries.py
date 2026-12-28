@@ -1,0 +1,169 @@
+"""Compare projections with the actual single-year results, including transfer instants."""
+
+import json
+
+import pytest
+from divicast.birth_chart import BirthChart
+from jsonschema import Draft202012Validator
+
+from divination_chart_cli.cli import _invoke
+from divination_chart_cli.schema import describe
+from divination_chart_cli.views import QueryError
+
+BASE = "bazi --birth 1990-08-15T14:30 --gender male --timezone Asia/Shanghai"
+CAST = "liuyao --month-day 卯 丙辰 --origin 遁 --variant 同人"
+
+
+def call(cmd):
+    return json.loads(_invoke(cmd.split()))
+
+
+def test_year_ranges_use_one_chart_and_preserve_every_segment(monkeypatch):
+    builds = []
+    factory = BirthChart.from_local_time
+
+    def counted(*args, **kwargs):
+        builds.append(args[0])
+        return factory(*args, **kwargs)
+
+    years = [2011, 2012, 2013, 2014, 2015, 2017, *range(2019, 2027), *range(2028, 2036)]
+    with monkeypatch.context() as patch:
+        patch.setattr(BirthChart, "from_local_time", counted)
+        batch = call(BASE + " --flow-years 2028-2035 2011-2015 2017 2019-2026 2012 2028")
+    assert len(builds) == 1
+    assert batch["replay"]["query"] == {"flow_years": years}
+    assert "period" not in batch and "periods" in batch["meta"]["available_sections"]
+    assert "periods.months" in batch["meta"]["additional_details"]
+    assert len(batch["periods"]) == len(years)
+    for year, item in zip(years, batch["periods"], strict=True):
+        single = call(f"{BASE} --flow-year {year}")
+        assert batch["natal"] == single["natal"]
+        assert item == {key: value for key, value in single["period"].items() if key != "months"}
+    segments = batch["periods"][years.index(2028)]["segments"]
+    assert [s["major_cycle"]["pillar"]["ganzhi"] for s in segments] == ["丁亥", "戊子"]
+    assert segments[0]["end_at"] == segments[1]["start_at"] == "2028-07-06T04:26:00+08:00"
+    assert batch == json.loads(_invoke(["bazi", "--from-replay", json.dumps(batch["replay"])]))
+    Draft202012Validator(describe("bazi", "core", full=True)).validate(batch)
+
+
+def test_year_and_query_replacement():
+    cmd = BASE + " --cycles 4 --at 2027-01-08T10:30 --flow-years 2027 --analysis"
+    data = call(cmd)
+    assert data["flow"]["flow_year"] == 2026
+    assert data["periods"][0]["annual"]["year"] == 2027
+    assert "heuristic_analysis" in data and len(data["luck"]["major_cycles"]) == 4
+    payload = json.dumps(data["replay"])
+    detail = json.loads(_invoke(["bazi", "--from-replay", payload, "--flow-year", "2027"]))
+    assert set(detail) == {"meta", "replay", "birth", "rules", "natal", "period"}
+    assert len(detail["period"]["months"]) == 12
+    comparison = json.loads(
+        _invoke(["bazi", "--from-replay", json.dumps(detail["replay"]), "--flow-years", "2028-2029"])
+    )
+    assert comparison["replay"]["query"] == {"flow_years": [2028, 2029]}
+    assert "period" not in comparison
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        "--flow-years 2031-2030",
+        "--flow-years 1-999999999999",
+        "--flow-years 2024.5",
+        "--flow-years 2027 1988",
+        "--flow-years 2027 --flow-year 2028",
+        "--flow-years 0",
+        "--flow-years 2028 --full",
+        "--flow-years 9999",
+    ],
+)
+def test_bad_years_do_not_produce_partial_results(args):
+    with pytest.raises(ValueError):
+        call(f"{BASE} {args}")
+
+
+def test_multi_year_is_a_query_not_a_single_report(tmp_path):
+    path = tmp_path / "chart.json"
+    with pytest.raises(QueryError, match="多流年"):
+        call(f"{BASE} --flow-years 2027-2028 --save {path}")
+    assert not path.exists()
+    result = call(BASE + " --flow-years 2027 --full --select periods")
+    assert result == {"periods": [call(BASE + " --flow-year 2027 --full")["period"]]}
+
+
+def test_select_multiple_fields_including_nested_arrays():
+    cmd = BASE + " --flow-years 2027 2028"
+    actual = call(
+        cmd
+        + " --select periods.annual.year periods.annual.pillar.ganzhi periods.segments.major_cycle.pillar.ganzhi"
+    )
+    assert actual == {
+        "periods": [
+            {
+                "annual": {"year": 2027, "pillar": {"ganzhi": "丁未"}},
+                "segments": [{"major_cycle": {"pillar": {"ganzhi": "丁亥"}}}],
+            },
+            {
+                "annual": {"year": 2028, "pillar": {"ganzhi": "戊申"}},
+                "segments": [
+                    {"major_cycle": {"pillar": {"ganzhi": "丁亥"}}},
+                    {"major_cycle": {"pillar": {"ganzhi": "戊子"}}},
+                ],
+            },
+        ]
+    }
+    assert call(cmd + " --section periods[1].annual.pillar.ganzhi") == "戊申"
+    with pytest.raises(QueryError) as error:
+        call(cmd + " --select periods.months")
+    assert "--full" in error.value.hint
+    months = call(cmd + " --full --select periods.months.pillar.ganzhi")
+    assert [len(p["months"]) for p in months["periods"]] == [12, 12]
+
+
+def test_core_and_full_selections_do_not_change_the_saved_file(tmp_path):
+    path = tmp_path / "s.json"
+    selected = call(f"{BASE} --flow-year 2026 --select period.annual period.segments --save {path}")
+    report = json.loads(path.read_text())
+    assert len(report["period"]["months"]) == 12 and "replay" not in report
+    assert set(selected) == {"period"}
+    assert set(selected["period"]) == {"annual", "segments"}
+    assert set(selected["period"]["annual"]["pillar"]) == {"ganzhi", "ten_god"}
+    assert selected == call(f"show {path} --select period.annual period.segments")
+    assert call(f"show {path} --full --select period.annual") == {
+        "period": {"annual": report["period"]["annual"]}
+    }
+    for paths in ("natal.pillars.month natal.pillars", "natal.pillars natal.pillars.month"):
+        assert call(f"show {path} --select {paths}") == {"natal": {"pillars": call(BASE)["natal"]["pillars"]}}
+    assert call(f"show {path} --section period.annual") == report["period"]["annual"]
+
+
+def test_null_and_empty_values_keep_their_positions():
+    partial = call(CAST + " --select lines.position lines.origin.fushen.ganzhi calendar.year")
+    assert partial["calendar"] == {"year": None}
+    lines = partial["lines"]
+    assert [x["position"] for x in lines] == list(range(1, 7))
+    assert lines[0]["origin"]["fushen"] == {"ganzhi": "甲子"}
+    assert lines[1]["origin"]["fushen"] == {"ganzhi": "甲寅"}
+    assert all(row["origin"]["fushen"] is None for row in lines[2:])
+    assert call("liuyao --month-day 卯 丙辰 --origin 乾 --select changes.position") == {"changes": []}
+    assert call(BASE + " --at 1988-01-01T10:00 --select flow.major_cycle.pillar") == {
+        "flow": {"major_cycle": None}
+    }
+
+
+@pytest.mark.parametrize(
+    "cmd,code",
+    [
+        (BASE + " --select natal.unknown", "SECTION_NOT_FOUND"),
+        (BASE + " --select flow.target_at", "SECTION_NOT_REQUESTED"),
+        (BASE + " --select natal.shensha", "SECTION_NOT_FOUND"),
+        (BASE + " --select natal --section birth", "CONFLICTING_ARGUMENTS"),
+        (CAST + " --select lines[1].position", "INVALID_PATH"),
+        (CAST + " --select lines.*", "INVALID_PATH"),
+        (CAST + " --select lines.position --line 1", "CONFLICTING_ARGUMENTS"),
+        ("liuyao --month-day 卯 丙辰 --origin 乾 --select changes.not_a_field", "SECTION_NOT_FOUND"),
+    ],
+)
+def test_invalid_paths_are_not_silently_ignored(cmd, code):
+    with pytest.raises(QueryError) as error:
+        call(cmd)
+    assert error.value.code == code

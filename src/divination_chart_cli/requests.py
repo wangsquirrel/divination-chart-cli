@@ -28,6 +28,7 @@ Timestamp = Annotated[str, Field(pattern=f"^{TIME_FORMAT}$")]
 Moment = Timestamp | Literal["now"]
 Positive = Annotated[StrictInt, Field(gt=0)]
 Position = Annotated[StrictInt, Field(ge=1, le=6)]
+Year = Annotated[StrictInt, Field(ge=1, le=9998)]
 
 
 class Request(BaseModel):
@@ -57,16 +58,34 @@ class Birth(Clock):
 
 
 class BaziQuery(Request):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "not": {
+                "required": ["flow_year", "flow_years"],
+                "properties": {"flow_year": {"type": "integer"}, "flow_years": {"type": "array"}},
+            }
+        }
+    )
     target_at: Moment | None = Field(default=None, description="查询时点，now 表示当前瞬间")
     cycle_count: Positive | None = None
-    flow_year: Annotated[StrictInt, Field(ge=1, le=9998)] | None = Field(default=None, description="立春年")
+    flow_year: Year | None = Field(default=None, description="单个立春年，含十二节月")
+    flow_years: tuple[Year, ...] | None = Field(
+        default=None, min_length=1, description="多个立春年，整数数组，按年去重升序，与 flow_year 互斥"
+    )
     relations_through: RelationScope | None = Field(
         default=None, description="动态关系截止层级，需指定 target_at"
     )
     include_analysis: StrictBool = False
 
+    @field_validator("flow_years")
+    @classmethod
+    def ordered_years(cls, years: tuple[int, ...] | None) -> tuple[int, ...] | None:
+        return tuple(sorted(set(years))) if years is not None else None
+
     @model_validator(mode="after")
     def check_scope(self) -> Self:
+        if self.flow_year is not None and self.flow_years is not None:
+            raise ValueError("flow_year 与 flow_years 互斥")
         if self.relations_through is not None and self.target_at is None:
             raise ValueError("relations_through 需要同时指定 target_at")
         return self
@@ -78,6 +97,11 @@ class BaziRequest(Request):
     birth: Birth
     rules: BirthChartRules = Field(default_factory=BirthChartRules)
     query: BaziQuery = Field(default_factory=BaziQuery)
+
+    def for_replay(self, query: BaziQuery | None = None) -> Self:
+        if self.query.target_at == "now":
+            raise QueryError("INVALID_ARGUMENT", "replay 需要确定的查询时刻，不能包含 now", "query.target_at")
+        return self if query is None else self.model_copy(update={"query": query})
 
 
 class CastTime(Clock):
@@ -182,6 +206,15 @@ class LiuyaoRequest(Request):
         if partial and isinstance(self.casting, Numbers) and self.casting.add_hour:
             raise ValueError("报数加时需要时柱，不能只提供月日")
         return self
+
+    def for_replay(self, yongshen: str | None = None) -> Self:
+        if isinstance(self.casting, RandomCast):
+            raise QueryError("INVALID_ARGUMENT", "replay 必须包含确定的卦象，不能重新随机起卦", "casting")
+        if isinstance(self.time, CastTime) and self.time.at == "now":
+            raise QueryError("INVALID_ARGUMENT", "replay 需要实际起卦时刻，不能包含 now", "time.at")
+        if yongshen is None:
+            return self
+        return self.model_validate({**self.model_dump(), "yongshen": yongshen})
 
 
 def request_error(exc: ValidationError) -> QueryError:

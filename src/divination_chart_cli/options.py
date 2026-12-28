@@ -27,14 +27,18 @@ EXAMPLES = {
     ],
     "bazi": [
         "bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --at now",
-        "bazi --birth 1995-08-15T14:30 --gender male --timezone Asia/Shanghai --flow-year 2026 --cycles 3",
+        """bazi --from-replay '{"birth":{"at":"1995-08-15T14:30","gender":"male","timezone":"Asia/Shanghai"}}' --flow-years 2022 2026-2029""",
     ],
     "liuyao": [
-        "liuyao --at now --random coins --save chart.json",
+        "liuyao --at now --random coins --line 2",
         "liuyao --at 2026-07-19T16:30 --timezone Asia/Shanghai --coin-counts 3 2 1 0 3 2 --coin-side text",
         "liuyao --month-day 卯 丙辰 --origin 遁 --variant 同人",
     ],
-    "show": ["show chart.json --list", "show birth.json --section natal.shensha", "show chart.json --line 2"],
+    "show": [
+        "show chart.json --list",
+        "show birth.json --select natal.pillars natal.roots",
+        "show chart.json --line 2",
+    ],
     "schema": [
         "schema bazi --kind input",
         "schema liuyao --section lines",
@@ -44,15 +48,15 @@ EXAMPLES = {
 }
 NOTES = {
     "": [
-        "默认返回核心 JSON。排盘加 --full 取完整报告，--save FILE 可同时存档。",
+        "排盘默认返回 Core 和 replay。单盘用 --full 取完整报告，--save FILE 可同时存档。",
         "使用 <command> --help 查看参数。",
     ],
     "bazi": [
-        "必填 --birth 和 --gender，或单独使用 --input。默认仅原局。",
-        "--at、--cycles、--flow-year 可组合。真太阳时需时区和经度。",
+        "默认仅原局。--from-replay 后加新查询参数会替换上次查询。真太阳时需时区和经度。",
+        "--flow-year 与 --flow-years 互斥。多年份只做比较，不写单盘存档。",
     ],
     "liuyao": [
-        "须明确选择一种起卦方式和 --at 或 --month-day，或使用 --input。",
+        "起卦须指定一种方法和时间依据。--from-replay 可另选 --yongshen，不能重摇。",
         "--moving 和 --variant 互斥，均需 --origin。时间起卦须指定 --at。",
     ],
     "show": ["FILE 为完整报告，- 读 stdin。仅查看已经计算的章节。"],
@@ -129,10 +133,11 @@ _DETAILS = {
     "day_hour_basis": "真太阳时须指定 --timezone、--longitude 并安装 solar-time 扩展。",
     "fold": "仅限夏令时回拨造成歧义的无偏移出生或起卦时间，0 第一次，1 第二次。",
     "flow_year": "立春至次年立春，含交运分段和十二节月。不得早于出生立春年，最大 9998。",
+    "flow_years": "范围含首尾，去重升序，保留交运分段。多年份不写存档，用 --full --select periods.months 查节月。",
     "lines": "恰好六个整数。6 老阴动、7 少阳静、8 少阴静、9 老阳动。",
     "coin_counts": "初爻到上爻，必须声明计数面。字面数 3 2 1 0 3 2 等价于爻值 6 7 8 9 6 7。",
     "origin": "简体短名或全名。单独指定为静卦，--moving 明动位置从 1 开始。",
-    "random": "明确请求时才使用。只取 --line 或 --section 须加 --save，追问时复用原盘。",
+    "random": "明确请求时才使用。--section 查盘面字段时返回 path、value 和 replay。追问时复用六值，勿重摇。",
     "time_method": "使用 --at 取数起卦，不能和月日记录或外部四柱组合。",
     "numbers": "前两数定上下卦，和定动位。第三数单独定动位，与 --add-hour 互斥。",
     "add_hour": "只配合两数起卦，须有时柱。",
@@ -140,15 +145,17 @@ _DETAILS = {
     "pillars": "要求明确的无时区 --at 作为记录时间。年月日时四柱采用给定干支，不能用时间起卦。",
     "yongshen": "element:木 或 origin:3、transformed:1、hidden:2。爻位从 1 起，化爻或伏神必须实际存在。",
     "input": "只接受请求 JSON，不接受报告。可以搭配输出选项。请求格式见 schema <盘种> --kind input。",
+    "from_replay": "只传 replay 的值。对象内的时间和卦象须已确定，不能覆盖起盘依据和规则。",
+    "select": "从 Core 选取字段，保留顺序、空数组和 null。",
     "save": "保存本次完整标准报告，不覆盖已有文件，不向 stdout 混入路径提示。",
-    "section": "查询完整报告，数组下标从 0 开始，如 lines[1].origin。不会计算额外章节。",
+    "section": "取完整报告的一个值，数组下标从 0 开始。排盘时 --section replay 可单独取重放请求。",
     "analysis": "不影响排盘事实。评分是可选参考，格局是本库规则筛选出的候选。",
     "coin_side": "只与 --coin-counts 一起使用。未知计数面时先核对原始记录。",
     "moving": "需 --origin，与 --variant 互斥。初爻为 1，上爻为 6。",
     "variant": "需 --origin，与 --moving 互斥。按本卦和之卦逐位还原动静。",
     "help": "在命令后加 --help 参数名可单查，--help --all 展开所有说明。",
     "line": "一次取一个爻位。返回 line 和 change，静爻的 change 为 null。",
-    "full": "保留已请求章节的全部字段和有意义的 null，不自动附加新章节。",
+    "full": "返回标准报告，或与 --select 组合从完整数据取字段。",
 }
 
 
@@ -195,6 +202,7 @@ def parser(command: str) -> Parser:
         q.add_argument("--at", metavar="time", help="指定时点或 now，省略不查流运")
         q.add_argument("--cycles", metavar="n", type=int, help="前 N 步大运，正整数")
         q.add_argument("--flow-year", metavar="year", type=int, help="完整立春流年及十二节月")
+        q.add_argument("--flow-years", metavar="years...", nargs="+", help="多流年比较，如 2017 2025-2030")
         q.add_argument(
             "--relations-through",
             choices=[v.value for v in get_args(RelationScope)],
@@ -225,7 +233,7 @@ def parser(command: str) -> Parser:
             "--random",
             choices=["coins", "yarrow"],
             metavar="method",
-            help="随机起卦 coins | yarrow，局部查询需 --save",
+            help="随机起卦 coins | yarrow，局部结果附 replay",
         )
         g.add_argument("--yongshen", metavar="selector", help="显式取用，如 origin:3、hidden:2")
     elif command == "show":
@@ -241,6 +249,7 @@ def parser(command: str) -> Parser:
         p.defaults_for_help["kind"] = "core"
     if command in ("bazi", "liuyao"):
         g.add_argument("--input", metavar="file", help="改从 JSON 请求读取，- 读 stdin")
+        g.add_argument("--from-replay", metavar="json", help="复用上次的 replay 对象，- 读 stdin")
         t = p.add_argument_group("Time")
         if command == "liuyao":
             t.add_argument("--at", metavar="time", help="起卦时间 YYYY-MM-DDTHH:MM[:SS] 或 now")
@@ -270,6 +279,10 @@ def parser(command: str) -> Parser:
             command, "natal.shensha"
         )
         output.add_argument("--section", metavar="path", help=f"选择字段或章节，如 {example_path}")
+        if command != "schema":
+            output.add_argument(
+                "--select", nargs="+", metavar="paths...", help="保留层级，数组省略下标。加 --full 取详情"
+            )
         if command in ("liuyao", "show"):
             output.add_argument(
                 "--line", metavar="n", type=int, choices=range(1, 7), help="取第 N 爻和实际动化，初爻为 1"
@@ -291,8 +304,8 @@ def help_data(p: Parser, command: str, topic: str = "", expanded: bool = False) 
         "": "<command> [options]",
         "show": "FILE [options]",
         "schema": "<bazi|liuyao> [options]",
-        "bazi": "--birth TIME --gender GENDER [options] | --input FILE [output-options]",
-        "liuyao": "<时间依据> <起卦方式> [options] | --input FILE [output-options]",
+        "bazi": "(--birth TIME --gender GENDER | --input FILE | --from-replay JSON) [options]",
+        "liuyao": "(<时间依据> <起卦方式> | --input FILE | --from-replay JSON) [options]",
     }
     info: dict[str, Any] = {
         "usage": f"{p.prog} {usage[command]}",
@@ -318,7 +331,7 @@ def help_data(p: Parser, command: str, topic: str = "", expanded: bool = False) 
                 spec["type"] = "number"
             spec["required"] = not a.option_strings
             if key in ("birth", "gender"):
-                spec["required_unless"] = "--input"
+                spec["required_unless"] = ["--input", "--from-replay"]
             if a.metavar and a.option_strings:
                 spec["value"] = a.metavar
             if a.choices is not None:
@@ -341,6 +354,18 @@ def help_data(p: Parser, command: str, topic: str = "", expanded: bool = False) 
                     )
                 if command == "liuyao" and key == "timezone":
                     spec["note"] = "例如 Asia/Shanghai。按 UTC+8 瞬间判交节。"
+                if key == "select":
+                    spec["note"] += (
+                        "例如 periods.annual.year periods.annual.pillar.ganzhi。"
+                        if command == "bazi"
+                        else "例如 lines.position lines.origin.ganzhi。"
+                    )
+                if key == "from_replay":
+                    spec["note"] += (
+                        "加 --at、--cycles、--flow-year 等会整体替换原查询。"
+                        if command == "bazi"
+                        else "可用 --yongshen 重新取用。"
+                    )
             options.append(spec)
     if not options:
         raise QueryError("UNKNOWN_OPTION", "没有这个参数的帮助", topic)
@@ -349,18 +374,31 @@ def help_data(p: Parser, command: str, topic: str = "", expanded: bool = False) 
         info["requirements"] = [
             {
                 "one_of": ["--lines", "--coin-counts", "--origin", "--numbers", "--time-method", "--random"],
-                "unless": "--input",
+                "unless": ["--input", "--from-replay"],
             },
-            {"one_of": ["--at", "--month-day"], "unless": "--input"},
+            {"one_of": ["--at", "--month-day"], "unless": ["--input", "--from-replay"]},
             {"together": ["--coin-counts", "--coin-side"]},
             {"mutually_exclusive": ["--variant", "--moving"]},
-            {"if": "--random", "with_any": ["--section", "--line"], "requires": ["--save"]},
         ]
     elif command == "bazi" and not topic:
         info["requirements"] = [
-            {"required": ["--birth", "--gender"], "unless": "--input"},
+            {"required": ["--birth", "--gender"], "unless": ["--input", "--from-replay"]},
+            {"mutually_exclusive": ["--flow-year", "--flow-years"]},
+            {"mutually_exclusive": ["--flow-years", "--save"]},
+            {"if": "--flow-years", "with_any": ["--full"], "requires": ["--select"]},
             {"if": "--relations-through", "requires": ["--at"]},
         ]
+    if not topic and command in ("bazi", "liuyao", "show"):
+        requirements = info.setdefault("requirements", [])
+        modes = ["--section", "--select"]
+        if command != "bazi":
+            modes.append("--line")
+        if command == "show":
+            modes.append("--list")
+        else:
+            requirements.append({"mutually_exclusive": ["--input", "--from-replay"]})
+        requirements.append({"mutually_exclusive": modes})
+        requirements.append({"mutually_exclusive": ["--full", *[x for x in modes if x != "--select"]]})
     if not topic:
         info.update(notes=NOTES[command], examples=[f"{PROG} {e}" for e in EXAMPLES[command]])
     return info

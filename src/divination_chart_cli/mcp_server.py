@@ -8,11 +8,11 @@ from zoneinfo import ZoneInfoNotFoundError
 from pydantic import StrictBool, StrictInt, ValidationError
 
 from . import __version__
-from .charts import replay_request, report_data
-from .requests import BaziRequest, LiuyaoRequest, RandomCast, request_error
+from .query import query_result
+from .requests import BaziQuery, BaziRequest, LiuyaoRequest, Selector, request_error
 from .schema import SchemaKind, describe
 from .storage import json_text
-from .views import QueryError, select
+from .views import QueryError
 
 
 def create_server():
@@ -40,7 +40,7 @@ def create_server():
         "Divicast CLI",
         version=__version__,
         dereference_schemas=False,
-        instructions="默认返回精简 JSON。已知字段可直接用 section。查阅原盘用 full=true 保留完整报告并传给 show。随机卦局部结果可用 replay 复用，勿重摇。",
+        instructions="排盘默认返回 Core 和 replay。把 replay 原样作为同名工具的 request 继续查询。随机卦只起一次。用 select 按层级取多个字段。",
     )
 
     def run(
@@ -49,24 +49,25 @@ def create_server():
         line: int | None = None,
         listing: bool = False,
         section: str | None = None,
+        select: list[str] | None = None,
+        query: BaziQuery | None = None,
+        yongshen: str | None = None,
     ) -> dict[str, Any]:
         try:
-            if sum((full, listing, section is not None, line is not None)) > 1:
-                raise QueryError("CONFLICTING_ARGUMENTS", "full、section、line、listing 只能选一项")
-            if line is not None and not 1 <= line <= 6:
-                raise QueryError("INVALID_ARGUMENT", "爻位必须在 1–6", "line")
-            with report_data(request) as data:
-                result = select(data, full=full, path=section, line=line, listing=listing)
-            # MCP structured content has an object at its root, including for scalar selections.
-            if section is not None:
-                result = {"path": section, "value": result}
-            if (
-                isinstance(request, LiuyaoRequest)
-                and isinstance(request.casting, RandomCast)
-                and (section is not None or line is not None)
-            ):
-                result["replay"] = replay_request(request, data["line_values"], data["calendar"]["cast_at"])
-            return result
+            if isinstance(request, BaziRequest) and query is not None:
+                request = request.for_replay(query)
+            if isinstance(request, LiuyaoRequest) and yongshen is not None:
+                request = request.for_replay(yongshen)
+            with query_result(
+                request,
+                full=full,
+                section_path=section,
+                line=line,
+                listing=listing,
+                select=select,
+                structured=True,
+            ) as (result, _):
+                return result
         except QueryError as exc:
             raise ToolError(json_text({"error": exc.details()})) from exc
         except ValidationError as exc:
@@ -75,27 +76,37 @@ def create_server():
             code = "DEPENDENCY_ERROR" if isinstance(exc, ImportError) else "INVALID_ARGUMENT"
             raise ToolError(json_text({"error": {"code": code, "message": str(exc)}})) from exc
 
-    def bazi(request: BaziRequest, full: StrictBool = False, section: str | None = None) -> dict[str, Any]:
-        """按出生时间和性别排八字。query 可选时点、大运步数、立春年与启发式分析，full 保留全部已请求字段。"""
-        return run(request, full, section=section)
+    def bazi(
+        request: BaziRequest,
+        full: StrictBool = False,
+        section: str | None = None,
+        select: list[str] | None = None,
+        query: BaziQuery | None = None,
+    ) -> dict[str, Any]:
+        """按出生信息排盘，query.flow_years 可比较多年。复用 replay 时用外层 query 替换原查询。select 保留层级。"""
+        return run(request, full, section=section, select=select, query=query)
 
     def liuyao(
         request: LiuyaoRequest,
         full: StrictBool = False,
         line: StrictInt | None = None,
         section: str | None = None,
+        select: list[str] | None = None,
+        yongshen: Selector | None = None,
     ) -> dict[str, Any]:
-        """按指定方法排六爻，只有 random 随机起卦。full 返回标准报告，line 取爻位 1–6。随机局部结果附 replay，可作为后续 request。"""
-        return run(request, full, line, section=section)
+        """仅 random 随机起卦。line 取爻位 1–6。复用 replay 时可另传 yongshen。局部随机结果也保留 replay。"""
+        return run(request, full, line, section=section, select=select, yongshen=yongshen)
 
     def show(
         report: dict[str, Any],
         section: str | None = None,
         line: StrictInt | None = None,
         listing: StrictBool = False,
+        select: list[str] | None = None,
+        full: StrictBool = False,
     ) -> dict[str, Any]:
-        """查阅调用方持有的完整报告 JSON，无文件访问。listing 列章节，line 取单爻，section 返回 path 和 value。"""
-        return run(report, False, line, listing, section)
+        """查阅完整报告 JSON，无文件访问或重算。listing 列章节，line 取单爻，select 从 Core 或完整数据选字段。"""
+        return run(report, full, line, listing, section=section, select=select)
 
     def schema(
         system: Literal["bazi", "liuyao"],

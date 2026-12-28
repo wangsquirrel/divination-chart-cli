@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Sequence
 from dataclasses import fields
@@ -14,12 +15,12 @@ from divicast.sixline import SixLineRules
 from pydantic import ValidationError
 
 from . import __version__
-from .charts import report_data
 from .options import COMMANDS, format_help, help_data, parser
-from .requests import BaziRequest, LiuyaoRequest, RandomCast, request_error
+from .query import query_result
+from .requests import BaziQuery, BaziRequest, LiuyaoRequest, request_error
 from .schema import describe
-from .storage import json_text, read_document, save_report
-from .views import Document, QueryError, select
+from .storage import json_text, parse_document, read_document, save_report
+from .views import VIEW_VERSION, Document, QueryError
 
 
 def _take(args: Document, *keys: str) -> Document:
@@ -54,7 +55,51 @@ def _casting(args: Document) -> Document:
     return {"method": "time" if name == "time_method" else "random", "kind": value}
 
 
-def _request(cmd: str, args: Document) -> Document:
+def _years(tokens: list[str]) -> list[int]:
+    years: set[int] = set()
+    for token in tokens:
+        if not re.fullmatch(r"[0-9]{1,4}(?:-[0-9]{1,4})?", token):
+            raise QueryError("INVALID_ARGUMENT", "年份示例 2017 2021 2025-2030", "flow_years")
+        first, _, last = token.partition("-")
+        start, end = int(first), int(last or first)
+        if not 1 <= start <= end <= 9998:
+            raise QueryError("INVALID_ARGUMENT", "年份须在 1–9998 内，范围起年不能大于止年", "flow_years")
+        years.update(range(start, end + 1))
+    return sorted(years)
+
+
+def _query(args: Document) -> Document:
+    if "relations_through" in args and "at" not in args:
+        raise QueryError("MISSING_ARGUMENT", "--relations-through 必须与 --at 同时使用", "at")
+    if "flow_year" in args and "flow_years" in args:
+        raise QueryError("CONFLICTING_ARGUMENTS", "--flow-year 和 --flow-years 互斥")
+    query = _take(args, "flow_year", "relations_through")
+    if "flow_years" in args:
+        query["flow_years"] = _years(args.pop("flow_years"))
+    for flag, key in (("at", "target_at"), ("cycles", "cycle_count"), ("analysis", "include_analysis")):
+        if flag in args:
+            query[key] = args.pop(flag)
+    return query
+
+
+def _replay(cmd: str, args: Document) -> BaziRequest | LiuyaoRequest:
+    raw = args.pop("from_replay")
+    query = _query(args) if cmd == "bazi" else _take(args, "yongshen")
+    if args:
+        flag = next(iter(args)).replace("_", "-")
+        raise QueryError("CONFLICTING_ARGUMENTS", f"--from-replay 不能与 --{flag} 同时使用", "from_replay")
+    data = read_document("-") if raw == "-" else parse_document(raw)
+    if "replay" in data or "meta" in data or "schema_version" in data:
+        raise QueryError("INVALID_ARGUMENT", "请只传 replay 字段的值", "from_replay")
+    if cmd == "bazi":
+        request = BaziRequest.model_validate(data)
+        return request.for_replay(BaziQuery.model_validate(query) if query else None)
+    return LiuyaoRequest.model_validate(data).for_replay(query.get("yongshen"))
+
+
+def _request(cmd: str, args: Document) -> BaziRequest | LiuyaoRequest:
+    if "from_replay" in args:
+        return _replay(cmd, args)
     if "input" in args:
         if len(args) != 1:
             raise QueryError(
@@ -76,9 +121,9 @@ def _request(cmd: str, args: Document) -> Document:
                 "INVALID_ARGUMENT",
                 "--input 需要起盘请求，收到的是 Core 视图",
                 "input",
-                "用 show FILE 查阅 --save 或 --full 生成的完整报告。",
+                "重放只传 replay 字段的值给 --from-replay。查阅完整报告用 show FILE。",
             )
-        return data
+        return BaziRequest.model_validate(data) if cmd == "bazi" else LiuyaoRequest.model_validate(data)
 
     rule_type = BirthChartRules if cmd == "bazi" else SixLineRules
     rules = {
@@ -88,16 +133,8 @@ def _request(cmd: str, args: Document) -> Document:
     if cmd == "bazi":
         _require(args, "birth")
         _require(args, "gender")
-        if "relations_through" in args and "at" not in args:
-            raise QueryError("MISSING_ARGUMENT", "--relations-through 必须与 --at 同时使用", "at")
         birth = dict(at=args.pop("birth"), gender=args.pop("gender"), **clock)
-        query = dict(
-            target_at=args.pop("at", None),
-            cycle_count=args.pop("cycles", None),
-            include_analysis=args.pop("analysis", False),
-            **_take(args, "flow_year", "relations_through"),
-        )
-        request = {"birth": birth, "rules": rules, "query": query}
+        request = {"birth": birth, "rules": rules, "query": _query(args)}
     else:
         casting = _casting(args)
         if "month_day" in args and (clock or "at" in args or "pillars" in args):
@@ -109,7 +146,7 @@ def _request(cmd: str, args: Document) -> Document:
     if args:
         key = next(iter(args))
         raise QueryError("CONFLICTING_ARGUMENTS", f"--{key.replace('_', '-')} 与当前输入不匹配", key)
-    return request
+    return BaziRequest.model_validate(request) if cmd == "bazi" else LiuyaoRequest.model_validate(request)
 
 
 def _run(cmd: str, args: Document) -> str:
@@ -120,9 +157,7 @@ def _run(cmd: str, args: Document) -> str:
             describe(args["system"], args.get("kind", "core"), args.get("section"), args.get("full", False)),
             pretty,
         )
-    opts = _take(args, "full", "section", "line", "list")
-    if len(opts) > 1:
-        raise QueryError("CONFLICTING_ARGUMENTS", "--full、--section、--line 和 --list 互斥")
+    opts = _take(args, "full", "section", "select", "line", "list")
     filename = args.pop("save", None)
     if filename is not None:
         if not filename or filename == "-":
@@ -134,29 +169,16 @@ def _run(cmd: str, args: Document) -> str:
         _require(args, "file")
         request = read_document(args["file"])
     else:
-        model = BaziRequest if cmd == "bazi" else LiuyaoRequest
-        request = model.model_validate(_request(cmd, args))
-        if (
-            isinstance(request, LiuyaoRequest)
-            and isinstance(request.casting, RandomCast)
-            and ("section" in opts or "line" in opts)
-            and filename is None
-        ):
-            raise QueryError(
-                "MISSING_ARGUMENT",
-                "随机起卦只取局部结果时须保存原盘，尚未起卦",
-                "save",
-                "加 --save FILE，或去掉 --section / --line 取得包含六值和时间的盘面",
-            )
-    with report_data(request) as data:
-        view = select(
-            data,
-            full=opts.get("full", False),
-            path=opts.get("section"),
-            line=opts.get("line"),
-            listing=opts.get("list", False),
-            saved_to=filename,
-        )
+        request = _request(cmd, args)
+    with query_result(
+        request,
+        full=opts.get("full", False),
+        section_path=opts.get("section"),
+        select=opts.get("select"),
+        line=opts.get("line"),
+        listing=opts.get("list", False),
+        saved_to=filename,
+    ) as (view, data):
         text = json_text(view, pretty)
         if filename:
             save_report(filename, data)
@@ -186,7 +208,7 @@ def _invoke(argv: list[str]) -> str:
                 "cli_version": __version__,
                 "library_version": library_version,
                 "report_versions": {"bazi": "1.0", "liuyao": "1.0"},
-                "view_version": "1.0",
+                "view_version": VIEW_VERSION,
             }
         )
     return _run(command, args)

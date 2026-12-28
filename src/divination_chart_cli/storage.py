@@ -35,6 +35,13 @@ def _invalid_constant(raw: str) -> None:
 def read_document(filename: str) -> Document:
     try:
         content = sys.stdin.read() if filename == "-" else Path(filename).read_text(encoding="utf-8")
+    except UnicodeError as exc:
+        raise QueryError("INVALID_JSON", "需要有效的 UTF-8 JSON 文档") from exc
+    return parse_document(content)
+
+
+def parse_document(content: str) -> Document:
+    try:
         data = json.loads(content, object_pairs_hook=_unique, parse_constant=_invalid_constant)
     except (json.JSONDecodeError, UnicodeError, RecursionError) as exc:
         raise QueryError("INVALID_JSON", "需要有效的 UTF-8 JSON 文档") from exc

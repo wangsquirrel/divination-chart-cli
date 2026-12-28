@@ -19,7 +19,8 @@ def chart(options=""):
 def test_natal_only_and_explicit_heuristics():
     data = chart()
     CORE.validate(data)
-    assert set(data) == {"meta", "birth", "rules", "natal"}
+    assert set(data) == {"meta", "replay", "birth", "rules", "natal"}
+    assert data["replay"] == {"birth": {"at": "1990-08-15T14:00", "gender": "male"}}
     assert data["natal"]["pillars"]["month"]["ganzhi"] == "甲申"
     assert data["natal"]["day_master"] == "壬"
     assert data["rules"]["day_rollover"] == "00:00"
@@ -64,6 +65,32 @@ def test_independent_flow_and_period_selection():
     assert result["flow"]["flow_year"] == 2026
     assert result["period"]["annual"]["year"] == 2008
     assert chart("--at 1989-07-01T00:00")["flow"]["major_cycle"] is None
+
+
+def test_january_transfer_within_same_flow_year_and_month():
+    args = ["bazi", "--birth", "1995-08-15T14:30", "--gender", "male", "--timezone", "Asia/Shanghai"]
+    before = json.loads(_invoke([*args, "--at", "2028-01-18T19:01:59", "--flow-year", "2027"]))
+    at_transfer = json.loads(_invoke([*args, "--at", "2028-01-18T19:02:00", "--flow-year", "2028"]))
+
+    for flow, cycle in [(before["flow"], "辛巳"), (at_transfer["flow"], "庚辰")]:
+        assert flow["flow_year"] == 2027
+        assert flow["pillars"]["year"]["ganzhi"] == "丁未"
+        assert flow["pillars"]["month"]["ganzhi"] == "癸丑"
+        assert flow["major_cycle"]["pillar"]["ganzhi"] == cycle
+
+    first, second = before["period"]["segments"]
+    boundary = "2028-01-18T19:02:00+08:00"
+    assert first["end_at"] == second["start_at"] == boundary
+    assert first["major_cycle"] == before["flow"]["major_cycle"]
+    assert second["major_cycle"] == at_transfer["flow"]["major_cycle"]
+    last_month = before["period"]["months"][-1]
+    assert last_month["pillar"]["ganzhi"] == "癸丑"
+    start = datetime.fromisoformat(last_month["start"]["at"])
+    end = datetime.fromisoformat(last_month["end"]["at"])
+    assert start < datetime.fromisoformat(boundary) < end
+    (next_segment,) = at_transfer["period"]["segments"]
+    assert second["end_at"] == next_segment["start_at"] == last_month["end"]["at"]
+    assert next_segment["major_cycle"] == second["major_cycle"]
 
 
 def test_rule_choices_and_disabled_options():
