@@ -109,6 +109,19 @@ def query_result(
             "flow_years",
             "用 --full --select periods 取全部详情，单年存档用 --flow-year YEAR --save FILE",
         )
+    if not isinstance(request, dict):
+        # A partial request can still validate but silently fall back to different rules.
+        paths = (section_path,) if section_path is not None else select or ()
+        for path in paths:
+            if path.startswith(("replay.", "replay[")):
+                raise QueryError(
+                    "INVALID_PATH",
+                    "replay 只能整体选取，裁剪可能丢失计算规则或查询范围",
+                    path,
+                    '用 --select replay 或 --section replay，MCP 传 select=["replay"] 或 section="replay"',
+                )
+            if full and path == "replay":
+                raise QueryError("SECTION_NOT_FOUND", "完整报告不含 replay", path, "从 Core 选取 replay")
     mask = _mask(select) if select is not None else None
     random = isinstance(request, LiuyaoRequest) and isinstance(request.casting, RandomCast)
     with report_data(request) as report:

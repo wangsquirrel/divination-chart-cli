@@ -289,16 +289,26 @@ def test_mcp_replay_followups_and_projection_match_cli():
             cli_args = ["bazi", "--from-replay", json.dumps(request), "--flow-years", "2027-2028"]
             assert response.structured_content == json.loads(_invoke(cli_args.copy()))
             assert response.structured_content["replay"]["query"] == {"flow_years": [2027, 2028]}
-            paths = ["periods.annual.year", "periods.segments.major_cycle.pillar.ganzhi"]
+            paths = ["replay", "periods.annual.year", "periods.segments.major_cycle.pillar.ganzhi"]
             subset = await client.call_tool("bazi", {**args, "select": paths})
             assert subset.structured_content == json.loads(_invoke([*cli_args, "--select", *paths]))
+            assert subset.structured_content["replay"] == response.structured_content["replay"]
             for invalid in [
                 {"select": []},
                 {"select": paths, "section": "birth"},
                 {"query": {"flow_years": [True]}},
-                {"query": {"flow_year": 2026, "flow_years": [2027]}},
             ]:
                 assert (await client.call_tool("bazi", {**args, **invalid}, raise_on_error=False)).is_error
+            for query, code in [
+                ({"flow_year": 2026, "flow_years": [2027]}, "CONFLICTING_ARGUMENTS"),
+                ({"relations_through": "flow_year"}, "MISSING_ARGUMENT"),
+            ]:
+                for invalid in [
+                    {"request": {**request, "query": query}},
+                    {"request": request, "query": query},
+                ]:
+                    failed = await client.call_tool("bazi", invalid, raise_on_error=False)
+                    assert failed.is_error and json.loads(failed.content[0].text)["error"]["code"] == code
 
             cast = await client.call_tool(
                 "liuyao",
@@ -310,6 +320,15 @@ def test_mcp_replay_followups_and_projection_match_cli():
                 },
             )
             follow = {"request": cast.structured_content["replay"], "yongshen": "hidden:2"}
+            for tool, arguments, path in [
+                ("bazi", args, "replay.birth"),
+                ("liuyao", follow, "replay.casting"),
+            ]:
+                for selection in [{"select": [path]}, {"section": path}]:
+                    failed = await client.call_tool(tool, {**arguments, **selection}, raise_on_error=False)
+                    assert failed.is_error
+                    error = json.loads(failed.content[0].text)["error"]
+                    assert error["code"] == "INVALID_PATH" and error["field"] == path
             full = (await client.call_tool("liuyao", {**follow, "full": True})).structured_content
             paths = ["yongshen.selected", "lines.origin.fushen.ganzhi", "relations.pairs"]
             for tool, arguments in [("liuyao", follow), ("show", {"report": full})]:

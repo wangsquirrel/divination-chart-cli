@@ -52,6 +52,8 @@ uv run divination-chart-cli show cast.json --section relations.pairs
 
 `--section`、`--select`、`--line` 和 `--list` 互斥，其中只有 `--select` 可以与 `--full` 组合。局部查询通常只返回所选内容，需要同时保留重放依据可用 `--select replay natal.pillars`。
 
+排盘时只能整体选取 `replay`。CLI 和 MCP 都会拒绝 `replay.birth` 等子路径，以免重放时丢失非默认规则或查询范围。仅查看出生时间可用 `--select birth.at`。查询结构时仍可用 `schema bazi --section replay.birth`。
+
 `show FILE` 读取完整存档，`show -` 从 stdin 读取。只按序列化 Schema 校验和选取 JSON，不重新排盘，也不从报告反推 `replay`。未请求的章节返回 `SECTION_NOT_REQUESTED`。
 
 ## 选择起盘方式

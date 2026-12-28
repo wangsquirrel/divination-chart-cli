@@ -360,6 +360,8 @@ def help_data(p: Parser, command: str, topic: str = "", expanded: bool = False) 
                         if command == "bazi"
                         else "例如 lines.position lines.origin.ganzhi。"
                     )
+                if command in ("bazi", "liuyao") and key in ("select", "section"):
+                    spec["note"] += "replay 只能整体选取。"
                 if key == "from_replay":
                     spec["note"] += (
                         "加 --at、--cycles、--flow-year 等会整体替换原查询。"

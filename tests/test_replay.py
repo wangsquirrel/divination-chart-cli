@@ -47,6 +47,42 @@ def test_repeated_replay_is_stable(cmd, monkeypatch):
     assert json.loads(_invoke([system, "--input", "-"])) == original
 
 
+@pytest.mark.parametrize(
+    "cmd,path,value,partial",
+    [
+        (
+            (
+                "bazi --birth 1995-08-15T23:30 --gender male --timezone Asia/Shanghai "
+                "--day-rollover 23:00 --flow-years 2027-2028"
+            ),
+            "natal.pillars.day.ganzhi",
+            "己卯",
+            "replay.birth",
+        ),
+        (
+            "liuyao --at 2026-09-16T23:00 --origin 乾 --day-rollover 00:00",
+            "calendar.day",
+            "癸巳",
+            "replay.time replay.casting",
+        ),
+    ],
+)
+def test_projected_replay_keeps_rules_and_query(cmd, path, value, partial):
+    system, *args = cmd.split()
+    original = json.loads(_invoke([system, *args]))
+    selected = json.loads(_invoke([system, *args, "--select", "replay", path]))
+    payload = selected["replay"]
+    assert payload == original["replay"] == json.loads(_invoke([system, *args, "--section", "replay"]))
+    assert replay(system, payload) == original
+    assert replay(system, payload, f"--section {path}") == value
+    for paths in (partial, f"replay {partial}", f"{partial} replay"):
+        with pytest.raises(QueryError) as exc:
+            _invoke([system, *args, "--select", path, *paths.split()])
+        assert exc.value.code == "INVALID_PATH"
+        assert exc.value.field == partial.split()[0]
+        assert "--select replay" in exc.value.hint
+
+
 def test_replay_omits_defaults_but_keeps_explicit_null_and_replaces_query():
     cmd = BAZI + " --minggua off --minggong off --month-commander off --day-rollover 00:00"
     data = json.loads(

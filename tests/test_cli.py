@@ -216,6 +216,9 @@ def test_failure_channels_and_no_implicit_draw(monkeypatch, capsys):
         "liuyao --at now --random coins --line 1 --full",
         "liuyao --at now --random coins --line 1 --select lines",
         "liuyao --at now --random coins --section origin.full_name --select origin",
+        "liuyao --at now --random coins --select replay.casting.values",
+        "liuyao --at now --random coins --section replay.time",
+        "liuyao --at now --random coins --full --select replay",
         "liuyao --at now --random coins --coin-side back",
         "liuyao --at now --random coins --numbers 1 2",
     ],
@@ -245,6 +248,35 @@ def test_saved_schema_and_cli_choices_are_discoverable():
     assert "off" in rule["choices"]
     assert describe("bazi", "report", "rules")["fields"]["day_rollover"]["default"] == "00:00"
     assert describe("liuyao", "report", "rules")["fields"]["day_rollover"]["default"] == "23:00"
+
+
+@pytest.mark.parametrize(
+    "flags,query,code",
+    [
+        (
+            "--flow-year 2028 --flow-years 2027 2029",
+            {"flow_year": 2028, "flow_years": [2027, 2029]},
+            "CONFLICTING_ARGUMENTS",
+        ),
+        ("--relations-through flow_year", {"relations_through": "flow_year"}, "MISSING_ARGUMENT"),
+    ],
+)
+def test_bazi_scope_errors_match_across_flags_json_and_replay(flags, query, code, capsys, monkeypatch):
+    from io import StringIO
+
+    payload = {"birth": {"at": "1990-08-15T14:00", "gender": "male"}}
+    invalid = json.dumps({**payload, "query": query})
+    monkeypatch.setattr("sys.stdin", StringIO(invalid))
+    for args in [
+        [*BIRTH.split(), *flags.split()],
+        ["bazi", "--input", "-"],
+        ["bazi", "--from-replay", invalid],
+        ["bazi", "--from-replay", json.dumps(payload), *flags.split()],
+    ]:
+        assert cli.main(args) == 2
+        result = capsys.readouterr()
+        assert not result.out and "1990-08-15" not in result.err
+        assert json.loads(result.err)["error"]["code"] == code
 
 
 def test_schema_help_and_section_discovery():

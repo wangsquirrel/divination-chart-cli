@@ -40,7 +40,7 @@ divination-chart-cli liuyao --at 2026-07-19T16:30 --timezone Asia/Shanghai --lin
 
 `--select` 遍历数组时省略下标，`--section` 定位具体元素时下标从 0 开始。随机起卦时，局部盘面结果也附带 `replay`。`null` 表示未知或不适用，空数组表示没有对应项。
 
-- 继续计算用原盘种的 `--from-replay JSON`，只传 `replay` 的值。`--section replay` 可直接输出这个值，`--select replay` 会保留外层键。可用 `--from-replay -` 从标准输入读取，避免将出生信息写入命令历史。
+- 继续计算用原盘种的 `--from-replay JSON`，只传完整的 `replay` 值。排盘时 `replay` 只能整体选取，`--section replay` 直接输出该值，`--select replay` 保留外层键。可用 `--from-replay -` 从标准输入读取，避免将出生信息写入命令历史。
 - 只改输出字段时沿用原 `replay`。变更查询范围、重新指定 `--at now` 或更换用神后，若还要追问本轮结果，保留本轮的新 `replay`。可用 `--select replay ...` 显式取回。`--full --select` 不能选入 `replay`，需固定当前时刻时先取 Core 再重放查详情。
 - 核对首次起卦过程、时间来源或跨版本结果时，保留完整报告（`--save FILE` 或 `--full`）。用 `show FILE --list` 查看存档章节，`show` 不接受 Core 或请求 JSON。完整报告和 `show` 结果均不含 `replay`。跨会话补算需另留 `replay` 或能复现原盘的输入。
 - 只采用退出码为 0 的结果。失败时检查 stderr 的错误码和提示。有 `error.replay` 表示已起卦，用它继续查询。
