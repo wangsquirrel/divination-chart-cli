@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
-
 VIEW_VERSION: Literal["1.1"] = "1.1"
 
 type Document = dict[str, Any]
@@ -64,18 +62,6 @@ _LIUYAO = fields(
     relations=fields("groups lower upper fanyin fuyin"),
 )
 CORE: dict[System, Selection] = {"bazi": _BAZI, "liuyao": _LIUYAO}
-
-
-class ViewMeta(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    system: System
-    view: Literal["core"]
-    view_version: Literal["1.1"]
-    source_schema_version: str
-    library_version: str
-    available_sections: list[str]
-    additional_details: list[str]
-    saved_to: str | None = None
 
 
 class QueryError(ValueError):
@@ -141,14 +127,6 @@ def inventory(report: Document) -> Document:
         "available_sections": sections,
         "additional_details": extra,
     }
-
-
-def core(report: Document, saved_to: str | None = None, replay: Document | None = None) -> Document:
-    meta = ViewMeta(**inventory(report), view="core", view_version=VIEW_VERSION, saved_to=saved_to)
-    result: Document = {"meta": meta.model_dump(exclude_none=True)}
-    if replay is not None:
-        result["replay"] = replay
-    return result | project(report, CORE[meta.system])
 
 
 _MISSING = {

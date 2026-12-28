@@ -57,6 +57,45 @@ def test_help_version_and_entry_points():
     assert "字面" in run("liuyao --help coin-side").stdout
 
 
+def test_read_only_commands_skip_chart_imports(tmp_path):
+    # Use a fresh process, independently of the modules pytest has already imported.
+    path = tmp_path / "static.json"
+    path.write_text(
+        cli._invoke(["liuyao", "--month-day", "卯", "丙辰", "--origin", "乾", "--full"]), encoding="utf-8"
+    )
+    script = """
+import sys
+before = set(sys.modules)
+from divination_chart_cli.cli import _invoke
+for command in ("--version", "--help", "bazi --help --all", "liuyao --help --json",
+                "show --help", "schema --help"):
+    _invoke(command.split())
+assert "pydantic" not in set(sys.modules) - before
+_invoke(["schema", "bazi", "--kind", "report", "--section", "rules"])
+_invoke(["show", sys.argv[1], "--list"])
+assert _invoke(["show", sys.argv[1], "--select", "changes.position"]) == '{"changes":[]}'
+assert not {"divicast", "tyme4py", "fastmcp", "divination_chart_cli.charts"}.intersection(set(sys.modules) - before)
+"""
+    subprocess.run([sys.executable, "-B", "-c", script, str(path)], check=True)
+
+
+@pytest.mark.parametrize("system", ["bazi", "liuyao"])
+def test_help_rules_match_request_model(system):
+    help_data = json.loads(cli._invoke([system, "--help", "--all", "--json"]))
+    options = {o["flags"][0]: o for o in help_data["options"]}
+    rules = describe(system, "input", "rules")["fields"]
+    assert {flag for flag, o in options.items() if o["group"] == "Rules"} == {
+        "--" + name.replace("_", "-") for name in rules
+    }
+    for name, rule in rules.items():
+        option = options["--" + name.replace("_", "-")]
+        assert option["choices"] == rule["enum"] + (["off"] if rule.get("nullable") else [])
+        assert option["default"] == (rule["default"] if rule["default"] is not None else "off")
+    if system == "bazi":
+        levels = describe(system, "input", "query.relations_through")["enum"]
+        assert options["--relations-through"]["choices"] == levels
+
+
 def test_process_reports_and_precise_target(tmp_path):
     path = tmp_path / "original.json"
     data = success(BIRTH + f" --at 2026-07-19T00:00 --save {path} --pretty")

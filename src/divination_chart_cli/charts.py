@@ -25,7 +25,6 @@ from .requests import (
     TimeCast,
     parse_time,
 )
-from .schema import validate_saved
 from .views import Document, QueryError
 
 UTC8 = timezone(timedelta(hours=8))
@@ -195,12 +194,8 @@ def replay_request(request: BaziRequest | LiuyaoRequest, report: Document) -> Do
 
 
 @contextmanager
-def report_data(request: BaziRequest | LiuyaoRequest | Document) -> Iterator[Document]:
+def report_data(request: BaziRequest | LiuyaoRequest) -> Iterator[Document]:
     """Keep the draw available until the requested view and save have succeeded."""
-    if isinstance(request, dict):
-        validate_saved(request)
-        yield request
-        return
     if isinstance(request, BaziRequest):
         yield generate_bazi(request)
         return

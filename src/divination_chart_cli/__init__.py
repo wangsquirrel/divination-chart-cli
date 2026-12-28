@@ -2,7 +2,12 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-try:
-    __version__ = version("divination-chart-cli")
-except PackageNotFoundError:
-    __version__ = "0+unknown"
+
+def package_version(name: str) -> str:
+    try:
+        return version(name)
+    except PackageNotFoundError:
+        return "0+unknown"
+
+
+__version__ = package_version("divination-chart-cli")

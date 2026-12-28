@@ -1,23 +1,25 @@
 """Shared query and output choices for the CLI and MCP."""
 
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
-from typing import Any
+from __future__ import annotations
 
-from .charts import replay_request, report_data
-from .requests import BaziRequest, LiuyaoRequest, RandomCast
-from .schema import describe
+from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
+from typing import TYPE_CHECKING, Any
+
+from .schema import describe, validate_saved
 from .views import (
     Document,
     QueryError,
     Selection,
-    core,
     inventory,
     line_details,
     project,
     section,
     system_of,
 )
+
+if TYPE_CHECKING:
+    from .requests import BaziRequest, LiuyaoRequest
 
 
 def _mask(paths: Sequence[str]) -> Selection:
@@ -98,18 +100,27 @@ def query_result(
         raise QueryError("CONFLICTING_ARGUMENTS", "section、select、line、list 互斥，full 只可与 select 组合")
     if line is not None and (type(line) is not int or not 1 <= line <= 6):
         raise QueryError("INVALID_ARGUMENT", "爻位必须在 1–6", "line")
-    if (
-        isinstance(request, BaziRequest)
-        and request.query.flow_years
-        and (saved_to is not None or (full and select is None))
-    ):
-        raise QueryError(
-            "CONFLICTING_ARGUMENTS",
-            "多流年查询没有单盘标准报告",
-            "flow_years",
-            "用 --full --select periods 取全部详情，单年存档用 --flow-year YEAR --save FILE",
-        )
-    if not isinstance(request, dict):
+    mask = _mask(select) if select is not None else None
+    source: AbstractContextManager[Document]
+    if isinstance(request, dict):
+        validate_saved(request)
+        source = nullcontext(request)
+        random = False
+    else:
+        from .charts import replay_request, report_data
+        from .requests import BaziRequest, LiuyaoRequest, RandomCast
+
+        if (
+            isinstance(request, BaziRequest)
+            and request.query.flow_years
+            and (saved_to is not None or (full and select is None))
+        ):
+            raise QueryError(
+                "CONFLICTING_ARGUMENTS",
+                "多流年查询没有单盘标准报告",
+                "flow_years",
+                "用 --full --select periods 取全部详情，单年存档用 --flow-year YEAR --save FILE",
+            )
         # A partial request can still validate but silently fall back to different rules.
         paths = (section_path,) if section_path is not None else select or ()
         for path in paths:
@@ -122,9 +133,9 @@ def query_result(
                 )
             if full and path == "replay":
                 raise QueryError("SECTION_NOT_FOUND", "完整报告不含 replay", path, "从 Core 选取 replay")
-    mask = _mask(select) if select is not None else None
-    random = isinstance(request, LiuyaoRequest) and isinstance(request.casting, RandomCast)
-    with report_data(request) as report:
+        source = report_data(request)
+        random = isinstance(request, LiuyaoRequest) and isinstance(request.casting, RandomCast)
+    with source as report:
         replay = None if isinstance(request, dict) else replay_request(request, report)
         result: Any
         if listing:
@@ -138,7 +149,12 @@ def query_result(
             value = section(report, section_path)
             result = {"path": section_path, "value": value} if structured or random else value
         else:
-            result = report if full else core(report, saved_to, replay)
+            if full:
+                result = report
+            else:
+                from .core import core
+
+                result = core(report, saved_to, replay)
             if select is not None and mask is not None:
                 result = _project_paths(result, report, select, mask)
         if (

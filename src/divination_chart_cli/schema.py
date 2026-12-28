@@ -2,25 +2,17 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
 from copy import deepcopy
 from functools import lru_cache
+from importlib.util import find_spec
+from pathlib import Path
 from typing import Any, Literal
 
-from divicast.birth_chart import BirthChartReport
-from divicast.sixline import SixLineReport
-
-from .requests import BaziRequest, LiuyaoRequest
-from .views import CORE, Document, QueryError, Selection, System, ViewMeta, system_of
+from .views import CORE, Document, QueryError, Selection, System, system_of
 
 SchemaKind = Literal["input", "core", "report"]
-REQUESTS: dict[System, type[BaziRequest | LiuyaoRequest]] = {
-    "bazi": BaziRequest,
-    "liuyao": LiuyaoRequest,
-}
-REPORTS: dict[System, type[BirthChartReport | SixLineReport]] = {
-    "bazi": BirthChartReport,
-    "liuyao": SixLineReport,
-}
 _DESCRIPTIONS = {
     "birth": "出生时间、性别及时间依据",
     "lunar_date": "指定时区时按东八区历法时间显示。出生时柱见 natal.pillars.hour.ganzhi，流时柱见 flow.pillars.hour.ganzhi。",
@@ -129,9 +121,25 @@ def _with_definitions(spec: Document, defs: Document) -> Document:
     return spec | ({"$defs": used} if used else {})
 
 
-def _replay_schema(system: System, defs: Document) -> Document:
+@lru_cache(maxsize=2)
+def _report_schema(system: System) -> Document:
+    """Read divicast's published schema without importing its chart engines."""
+    package = find_spec("divicast")
+    if package and package.origin:
+        folder = "birth_chart" if system == "bazi" else "sixline"
+        path = Path(package.origin).parent / folder / "schema.json"
+        if path.is_file():
+            return json.loads(path.read_bytes())
+
+    # Non-filesystem installs can still supply the same schema through the public API.
+    from divicast.birth_chart import BirthChartReport
+    from divicast.sixline import SixLineReport
+
+    return (BirthChartReport if system == "bazi" else SixLineReport).json_schema()
+
+
+def _replay_schema(system: System, request: Document, defs: Document) -> Document:
     # Input rules have defaults; report rules are required. Never let their $defs collide.
-    request = REQUESTS[system].model_json_schema(ref_template="#/$defs/Replay{model}")
     inputs = request.pop("$defs")
     if system == "bazi":
         instant = inputs["BaziQuery"]["properties"]["target_at"]
@@ -147,14 +155,10 @@ def _replay_schema(system: System, defs: Document) -> Document:
     return request
 
 
-@lru_cache(maxsize=6)
-def _schema(system: System, kind: SchemaKind) -> Document:
-    if kind == "input":
-        return REQUESTS[system].model_json_schema()
-    raw = REPORTS[system].json_schema()
-    if kind == "report":
-        return raw
-    defs = raw.pop("$defs")
+@lru_cache(maxsize=2)
+def _core_fields(system: System) -> Document:
+    """Report fields alone suffice to check a path through nulls or empty arrays in a saved chart."""
+    raw = deepcopy(_report_schema(system))
     if system == "bazi":
         raw["properties"]["periods"] = {
             "type": "array",
@@ -162,11 +166,29 @@ def _schema(system: System, kind: SchemaKind) -> Document:
             "minItems": 1,
         }
         raw.setdefault("allOf", []).append({"not": {"required": ["period", "periods"]}})
-    core = _project_schema(raw, CORE[system], defs)
+    return _project_schema(raw, CORE[system], raw["$defs"])
+
+
+@lru_cache(maxsize=6)
+def _schema(system: System, kind: SchemaKind) -> Document:
+    if kind == "report":
+        return _report_schema(system)
+
+    from .requests import BaziRequest, LiuyaoRequest
+
+    model = BaziRequest if system == "bazi" else LiuyaoRequest
+    if kind == "input":
+        return model.model_json_schema()
+
+    from .core import ViewMeta
+
+    core = deepcopy(_core_fields(system))
+    defs = core.pop("$defs")
     meta = ViewMeta.model_json_schema(mode="serialization")
     defs.update(meta.pop("$defs", {}))
     meta["properties"]["system"] = {"const": system}
-    core["properties"] = {"meta": meta, "replay": _replay_schema(system, defs), **core["properties"]}
+    request = model.model_json_schema(ref_template="#/$defs/Replay{model}")
+    core["properties"] = {"meta": meta, "replay": _replay_schema(system, request, defs), **core["properties"]}
     core["required"].append("meta")
     core["title"] = system + " core"
     core["description"] = "排盘的精简视图附 replay。只读存档时仅展示报告中已有的数据。"
@@ -180,6 +202,16 @@ def _unwrap(node: Document, defs: Document) -> Document:
         if len(options) == 1:
             return _unwrap(options[0], defs)
     return node
+
+
+def rule_options(system: System) -> Iterator[tuple[str, list[str], str | None, bool]]:
+    """Expose complete rule enums and defaults, without the overview's enum size limit."""
+    spec = _report_schema(system)
+    defs = spec["$defs"]
+    rules = _resolve(spec["properties"]["rules"], defs)
+    for name, node in rules["properties"].items():
+        nullable = any(item.get("type") == "null" for item in node.get("anyOf", []))
+        yield name, list(_unwrap(node, defs)["enum"]), node["default"], nullable
 
 
 def _brief(name: str, node: Document, defs: Document) -> Document:
@@ -211,7 +243,10 @@ def _brief(name: str, node: Document, defs: Document) -> Document:
 def describe(
     system: System, kind: SchemaKind = "core", path: str | None = None, full: bool = False
 ) -> Document:
-    root = _schema(system, kind)
+    if kind == "core" and path and path.partition(".")[0] in CORE[system]:
+        root = _core_fields(system)
+    else:
+        root = _schema(system, kind)
     defs = root.get("$defs", {})
     if not path and full:
         return deepcopy(root)

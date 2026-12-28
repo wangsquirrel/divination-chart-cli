@@ -7,20 +7,17 @@ import sys
 from collections.abc import Sequence
 from dataclasses import fields
 from pathlib import Path
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfoNotFoundError
 
-from divicast import __version__ as library_version
-from divicast.birth_chart import BirthChartRules
-from divicast.sixline import SixLineRules
-from pydantic import ValidationError
-
-from . import __version__
+from . import __version__, package_version
 from .options import COMMANDS, format_help, help_data, parser
-from .query import query_result
-from .requests import BaziQuery, BaziRequest, LiuyaoRequest, request_error
 from .schema import describe
 from .storage import json_text, parse_document, read_document, save_report
 from .views import VIEW_VERSION, Document, QueryError
+
+if TYPE_CHECKING:
+    from .requests import BaziRequest, LiuyaoRequest
 
 
 def _take(args: Document, *keys: str) -> Document:
@@ -83,6 +80,8 @@ def _query(args: Document) -> Document:
 
 
 def _replay(cmd: str, args: Document) -> BaziRequest | LiuyaoRequest:
+    from .requests import BaziQuery, BaziRequest, LiuyaoRequest
+
     raw = args.pop("from_replay")
     query = _query(args) if cmd == "bazi" else _take(args, "yongshen")
     if args:
@@ -98,6 +97,11 @@ def _replay(cmd: str, args: Document) -> BaziRequest | LiuyaoRequest:
 
 
 def _request(cmd: str, args: Document) -> BaziRequest | LiuyaoRequest:
+    from divicast.birth_chart import BirthChartRules
+    from divicast.sixline import SixLineRules
+
+    from .requests import BaziRequest, LiuyaoRequest
+
     if "from_replay" in args:
         return _replay(cmd, args)
     if "input" in args:
@@ -157,6 +161,8 @@ def _run(cmd: str, args: Document) -> str:
             describe(args["system"], args.get("kind", "core"), args.get("section"), args.get("full", False)),
             pretty,
         )
+    from .query import query_result
+
     opts = _take(args, "full", "section", "select", "line", "list")
     filename = args.pop("save", None)
     if filename is not None:
@@ -206,12 +212,19 @@ def _invoke(argv: list[str]) -> str:
         return json_text(
             {
                 "cli_version": __version__,
-                "library_version": library_version,
+                "library_version": package_version("divicast"),
                 "report_versions": {"bazi": "1.0", "liuyao": "1.0"},
                 "view_version": VIEW_VERSION,
             }
         )
-    return _run(command, args)
+    from pydantic import ValidationError
+
+    try:
+        return _run(command, args)
+    except ValidationError as exc:
+        from .requests import request_error
+
+        raise request_error(exc) from None
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -221,8 +234,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     except QueryError as exc:
         error = exc
-    except ValidationError as exc:
-        error = request_error(exc)
     except (ValueError, ZoneInfoNotFoundError, OverflowError) as exc:
         error = QueryError("INVALID_ARGUMENT", str(exc))
     except (OSError, ImportError) as exc:

@@ -3,14 +3,10 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import fields
-from enum import Enum
-from typing import Any, get_args, get_type_hints
+from typing import Any
 
-from divicast.birth_chart import BirthChartRules, RelationScope
-from divicast.sixline import SixLineRules
-
-from .views import QueryError
+from .schema import describe, rule_options
+from .views import QueryError, System
 
 PROG = "divination-chart-cli"
 COMMANDS = {
@@ -174,20 +170,13 @@ class Parser(argparse.ArgumentParser):
         raise QueryError("INVALID_ARGUMENT", message)
 
 
-def _rules(p: Parser, model: type) -> None:
+def _rules(p: Parser, system: System) -> None:
     group = p.add_argument_group("Rules")
-    hints = get_type_hints(model)
-    for f in fields(model):
-        typ = hints[f.name]
-        arms = get_args(typ) or (typ,)
-        enum = next(t for t in arms if isinstance(t, type) and issubclass(t, Enum))
-        values = [item.value for item in enum]
-        if type(None) in arms:
+    for name, values, default, nullable in rule_options(system):
+        if nullable:
             values.append("off")
-        p.defaults_for_help[f.name] = f.default.value if f.default is not None else "off"
-        group.add_argument(
-            "--" + f.name.replace("_", "-"), choices=values, metavar="value", help=_RULES[f.name]
-        )
+        p.defaults_for_help[name] = default if default is not None else "off"
+        group.add_argument("--" + name.replace("_", "-"), choices=values, metavar="value", help=_RULES[name])
 
 
 def parser(command: str) -> Parser:
@@ -205,7 +194,7 @@ def parser(command: str) -> Parser:
         q.add_argument("--flow-years", metavar="years...", nargs="+", help="多流年比较，如 2017 2025-2030")
         q.add_argument(
             "--relations-through",
-            choices=[v.value for v in get_args(RelationScope)],
+            choices=describe("bazi", "report", "flow.relations.through", full=True)["enum"],
             metavar="level",
             help="动态关系截止层级，需 --at",
         )
@@ -267,7 +256,7 @@ def parser(command: str) -> Parser:
             "--fold", type=int, choices=[0, 1], metavar="0|1", help="重复当地时刻，0 首次，1 第二次"
         )
         p.defaults_for_help["day_hour_basis"] = "civil"
-        _rules(p, BirthChartRules if command == "bazi" else SixLineRules)
+        _rules(p, "bazi" if command == "bazi" else "liuyao")
     if command:
         output = p.add_argument_group("Output")
         output.add_argument(
