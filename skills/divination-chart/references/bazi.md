@@ -23,7 +23,7 @@ divination-chart-cli bazi --from-replay '{"birth":{"at":"1995-08-15T14:30","gend
 
 单年和多年二选一，均可组合时点和大运查询。比较时用 `--select replay periods.annual.year periods.annual.pillar periods.segments`。深入某年可用 `--flow-year 2028 --select replay period.months`，后续查该年时沿用这次返回的 `replay`。
 
-年内可能交运，逐段核对起止时间和 `relations.events`。看 `participants[].position` 是否包含 `flow_year`，区分流年直接参与的关系与该段大运背景。流年加入后，原有拱合或半合可能变成三合，不能按关系数量判断吉凶。
+年内可能交运，逐段核对起止时间和 `relations.events`。看 `participants[].position` 是否包含 `flow_year`，区分流年直接参与的关系与该段大运背景。加入流年后，完整三合可能取代原先单列的拱合或半合。
 
 跨年比较各月干支和起止时间，用 `--flow-years 2026 2028 --full --select periods.annual.year periods.months.pillar.ganzhi periods.months.start.at periods.months.end.at`。多年查询不支持单独的 `--full` 或 `--save`。查流月字段结构时用单数路径 `schema bazi --kind report --section period.months`。
 
@@ -41,4 +41,5 @@ divination-chart-cli bazi --from-replay '{"birth":{"at":"1995-08-15T14:30","gend
 
 - 四柱用 `natal.pillars.{year,month,day,hour}.ganzhi`。月支藏干、十神和星运看对应柱的 `hidden_stems`、`ten_god`、`day_master_stage`。对照 `natal.solar_month`、`roots`、`elements` 和 `relations`。
 - 需要命宫、胎元和神煞时，用 `--full --select natal.minggong natal.taiyuan natal.shensha`。只查完整月柱可用 `--section natal.pillars.month`。
-- 干支组合不等同于合化。启发式分值只反映库的权重，不能当作置信度或直接替代解读。根据用户要求再说明取法及分歧。
+- 按参与柱位核对关系。同字出现在不同柱位时，同类组合会分别列出，不能按条数叠加力量或判断吉凶。同一对地支可能同时有合、破等关系，需分别说明。有合不代表已经合化。
+- 先依据盘面独立判断，需要复核时再用 `--analysis`。若旺衰、喜忌或格局候选与判断有重要分歧，核对双方的取法和依据，说明分歧所在。分值只反映库的权重，不能当作置信度或据此裁定取舍。
