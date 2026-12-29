@@ -18,6 +18,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from .views import QueryError
 
@@ -85,9 +86,9 @@ class BaziQuery(Request):
     @model_validator(mode="after")
     def check_scope(self) -> Self:
         if self.flow_year is not None and self.flow_years is not None:
-            raise ValueError("flow_year 与 flow_years 互斥")
+            raise PydanticCustomError("conflicting_flow_years", "flow_year 与 flow_years 互斥")
         if self.relations_through is not None and self.target_at is None:
-            raise ValueError("relations_through 需要同时指定 target_at")
+            raise PydanticCustomError("missing_target_at", "relations_through 需要同时指定 target_at")
         return self
 
 
@@ -229,6 +230,10 @@ def request_error(exc: ValidationError) -> QueryError:
         loc.pop()
     field = ".".join(map(str, loc))
     kind = issue["type"]
+    if kind == "conflicting_flow_years":
+        return QueryError("CONFLICTING_ARGUMENTS", issue["msg"], "query.flow_years")
+    if kind == "missing_target_at":
+        return QueryError("MISSING_ARGUMENT", issue["msg"], "query.target_at")
     if kind == "model_type":
         return QueryError("INVALID_ARGUMENT", "该字段需要 JSON 对象", field or None)
     if kind in ("union_tag_invalid", "union_tag_not_found"):

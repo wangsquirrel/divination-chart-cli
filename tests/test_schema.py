@@ -3,11 +3,19 @@
 import json
 
 import pytest
+from divicast.birth_chart import BirthChartReport
+from divicast.sixline import SixLineReport
 from jsonschema import Draft202012Validator
 
 from divination_chart_cli.cli import _invoke
 from divination_chart_cli.schema import describe
 from divination_chart_cli.views import QueryError
+
+
+@pytest.mark.parametrize("system,model", [("bazi", BirthChartReport), ("liuyao", SixLineReport)])
+def test_bundled_schema_matches_runtime_model_after_core_projection(system, model):
+    describe(system, "core", full=True)
+    assert describe(system, "report", full=True) == model.json_schema()
 
 
 def paths_in(spec):

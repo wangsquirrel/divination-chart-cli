@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
-
 VIEW_VERSION: Literal["1.1"] = "1.1"
 
 type Document = dict[str, Any]
@@ -64,18 +62,6 @@ _LIUYAO = fields(
     relations=fields("groups lower upper fanyin fuyin"),
 )
 CORE: dict[System, Selection] = {"bazi": _BAZI, "liuyao": _LIUYAO}
-
-
-class ViewMeta(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    system: System
-    view: Literal["core"]
-    view_version: Literal["1.1"]
-    source_schema_version: str
-    library_version: str
-    available_sections: list[str]
-    additional_details: list[str]
-    saved_to: str | None = None
 
 
 class QueryError(ValueError):
@@ -143,14 +129,6 @@ def inventory(report: Document) -> Document:
     }
 
 
-def core(report: Document, saved_to: str | None = None, replay: Document | None = None) -> Document:
-    meta = ViewMeta(**inventory(report), view="core", view_version=VIEW_VERSION, saved_to=saved_to)
-    result: Document = {"meta": meta.model_dump(exclude_none=True)}
-    if replay is not None:
-        result["replay"] = replay
-    return result | project(report, CORE[meta.system])
-
-
 _MISSING = {
     "luck": "bazi --cycles N",
     "flow": "bazi --at TIME",
@@ -160,23 +138,70 @@ _MISSING = {
     "yongshen": "liuyao --yongshen SELECTOR",
     "meihua": "liuyao --time-method meihua",
 }
-_PATH = re.compile(r"[a-z][a-z_0-9]*(?:\[[0-9]{1,8}\])?(?:\.[a-z][a-z_0-9]*(?:\[[0-9]{1,8}\])?)*")
 
 
-def section(report: Document, path: str) -> Any:
-    if not _PATH.fullmatch(path):
-        raise QueryError("INVALID_PATH", "路径使用点号和从 0 开始的数组下标", path)
-    item: Any = report
-    parts = path.split(".")
-    for i, token in enumerate(parts):
-        key, _, index = token.partition("[")
-        if item is report and key not in report and key in _MISSING and key in CORE[system_of(report)]:
-            raise QueryError(
+def valid_field_name(name: str) -> bool:
+    return name.isidentifier() and not name.startswith("_")
+
+
+def _valid_section_token(token: str) -> bool:
+    key, bracket, index = token.partition("[")
+    return valid_field_name(key) and (not bracket or re.fullmatch(r"[0-9]{1,8}\]", index) is not None)
+
+
+def field_hint(parts: list[str], i: int, available: Document) -> str | None:
+    """Suggest only known names at the first missing step, never values or an unchecked suffix."""
+    from difflib import get_close_matches
+
+    if not available:
+        return None
+    key = parts[i].partition("[")[0]
+    parent = ".".join(parts[:i])
+    prefix = parent + "." if parent else ""
+    # A joined name (start_at) and a nested path (start.at) are easy to confuse.
+    for name, child in available.items():
+        if isinstance(child, dict) and key.startswith(name + "_"):
+            tail = key.removeprefix(name + "_")
+            if tail in child:
+                return f"请检查字段路径，可用 {prefix}{name}.{tail}"
+    joined = "_".join(parts[i : i + 2])
+    if joined in available:
+        return f"请检查字段路径，可用 {prefix}{joined}"
+    matches = get_close_matches(key, available, n=2, cutoff=0.8)
+    if len(matches) == 1:
+        return f"请检查字段名，当前层级有 {prefix}{matches[0]}"
+    names = "、".join(list(available)[:6])
+    return f"{parent or '顶层'} 可用字段包括 {names}"
+
+
+class MissingField(QueryError):
+    """Keep the matched depth internal so a deeper report hint can take precedence over Core."""
+
+    def __init__(self, parts: list[str], depth: int, item: Document):
+        self.depth = depth
+        key = parts[depth].partition("[")[0]
+        if depth == 0 and key in _MISSING and key in CORE[system_of(item)]:
+            super().__init__(
                 "SECTION_NOT_REQUESTED",
                 "当前报告未包含该章节",
                 key,
                 f"新计算时使用 {_MISSING[key]}" + ("，复用原爻值、时间和规则" if key == "yongshen" else ""),
             )
+        else:
+            super().__init__(
+                "SECTION_NOT_FOUND", "当前结果中没有该字段", ".".join(parts), field_hint(parts, depth, item)
+            )
+
+
+def section(report: Document, path: str) -> Any:
+    parts = path.split(".")
+    if not all(_valid_section_token(token) for token in parts):
+        raise QueryError("INVALID_PATH", "路径使用点号和从 0 开始的数组下标", path)
+    item: Any = report
+    for i, token in enumerate(parts):
+        key, _, index = token.partition("[")
+        if isinstance(item, dict) and key not in item:
+            raise MissingField(parts, i, item)
         try:
             item = item[key]
             if index:

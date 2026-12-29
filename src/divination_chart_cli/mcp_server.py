@@ -40,7 +40,7 @@ def create_server():
         "Divicast CLI",
         version=__version__,
         dereference_schemas=False,
-        instructions="排盘默认返回 Core 和 replay。把 replay 原样作为同名工具的 request 继续查询。随机卦只起一次。用 select 按层级取多个字段。",
+        instructions="排盘默认返回 Core 和 replay。用 select 按层级取多个字段。replay 只能整体选取，原样传给同名工具的 request 继续查询。随机卦只起一次。",
     )
 
     def run(

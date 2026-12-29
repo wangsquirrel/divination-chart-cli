@@ -202,6 +202,18 @@ def test_stdio_validation_keeps_input_out_of_client_errors_and_server_logs(tmp_p
 def test_mcp_schema_and_error_paths():
     async def verify():
         async with Client(create_server()) as client:
+            request = {"birth": {"at": "1990-08-15T14:30", "gender": "male"}, "query": {"flow_year": 2027}}
+            for option, path in [
+                ("select", "period.months.start_at"),
+                ("section", "period.months[0].start_at"),
+            ]:
+                args = {"request": request, option: [path] if option == "select" else path}
+                failed = await client.call_tool("bazi", args, raise_on_error=False)
+                assert failed.is_error
+                error = json.loads(failed.content[0].text)["error"]
+                assert error["code"] == "SECTION_NOT_FOUND" and error["field"] == path
+                assert path.replace("start_at", "start.at") in error["hint"]
+                assert "1990-08-15" not in failed.content[0].text
             for system, kind, path in [
                 ("liuyao", "input", "time.month_day"),
                 ("liuyao", "core", "calendar.kongwang"),
@@ -232,6 +244,33 @@ def test_mcp_schema_and_error_paths():
                 raise_on_error=False,
             )
             assert json.loads(failed.content[0].text)["error"]["field"] == "time.month_day"
+
+    asyncio.run(verify())
+
+
+def test_mcp_chinese_section_and_mixed_replay_hint():
+    async def verify():
+        async with Client(create_server()) as client:
+            request = {
+                "birth": {"at": "1995-08-15T14:30", "gender": "male"},
+                "query": {"include_analysis": True},
+            }
+            field = "heuristic_analysis.wuxing.items.木.score"
+            report = (await client.call_tool("bazi", {"request": request, "full": True})).structured_content
+            score = report["heuristic_analysis"]["wuxing"]["items"]["木"]["score"]
+            for tool, args in [("bazi", {"request": request}), ("show", {"report": report})]:
+                result = await client.call_tool(tool, {**args, "section": field})
+                assert result.structured_content == {"path": field, "value": score}
+            for full in (False, True):
+                args = {"request": request, "select": ["replay", "natal.shensha"], "full": full}
+                failed = await client.call_tool("bazi", args, raise_on_error=False)
+                assert failed.is_error
+                hint = json.loads(failed.content[0].text)["error"]["hint"]
+                assert "replay" in hint and "request" in hint and "full=true" in hint
+            core = (await client.call_tool("bazi", {"request": request})).structured_content
+            args = {"request": core["replay"], "full": True, "select": ["natal.shensha"]}
+            detail = await client.call_tool("bazi", args)
+            assert detail.structured_content == {"natal": {"shensha": report["natal"]["shensha"]}}
 
     asyncio.run(verify())
 
@@ -289,16 +328,31 @@ def test_mcp_replay_followups_and_projection_match_cli():
             cli_args = ["bazi", "--from-replay", json.dumps(request), "--flow-years", "2027-2028"]
             assert response.structured_content == json.loads(_invoke(cli_args.copy()))
             assert response.structured_content["replay"]["query"] == {"flow_years": [2027, 2028]}
-            paths = ["periods.annual.year", "periods.segments.major_cycle.pillar.ganzhi"]
+            paths = ["replay", "periods.annual.year", "periods.segments.major_cycle.pillar.ganzhi"]
             subset = await client.call_tool("bazi", {**args, "select": paths})
             assert subset.structured_content == json.loads(_invoke([*cli_args, "--select", *paths]))
+            assert subset.structured_content["replay"] == response.structured_content["replay"]
             for invalid in [
                 {"select": []},
                 {"select": paths, "section": "birth"},
                 {"query": {"flow_years": [True]}},
-                {"query": {"flow_year": 2026, "flow_years": [2027]}},
             ]:
                 assert (await client.call_tool("bazi", {**args, **invalid}, raise_on_error=False)).is_error
+            for query, code in [
+                ({"flow_year": 2026, "flow_years": [2027]}, "CONFLICTING_ARGUMENTS"),
+                ({"relations_through": "flow_year"}, "MISSING_ARGUMENT"),
+                (
+                    {"flow_year": 2027, "flow_years": [2028], "relations_through": "flow_year"},
+                    "CONFLICTING_ARGUMENTS",
+                ),
+                ({"flow_years": [0], "relations_through": "flow_year"}, "INVALID_ARGUMENT"),
+            ]:
+                for invalid in [
+                    {"request": {**request, "query": query}},
+                    {"request": request, "query": query},
+                ]:
+                    failed = await client.call_tool("bazi", invalid, raise_on_error=False)
+                    assert failed.is_error and json.loads(failed.content[0].text)["error"]["code"] == code
 
             cast = await client.call_tool(
                 "liuyao",
@@ -310,6 +364,15 @@ def test_mcp_replay_followups_and_projection_match_cli():
                 },
             )
             follow = {"request": cast.structured_content["replay"], "yongshen": "hidden:2"}
+            for tool, arguments, path in [
+                ("bazi", args, "replay.birth"),
+                ("liuyao", follow, "replay.casting"),
+            ]:
+                for selection in [{"select": [path]}, {"section": path}]:
+                    failed = await client.call_tool(tool, {**arguments, **selection}, raise_on_error=False)
+                    assert failed.is_error
+                    error = json.loads(failed.content[0].text)["error"]
+                    assert error["code"] == "INVALID_PATH" and error["field"] == path
             full = (await client.call_tool("liuyao", {**follow, "full": True})).structured_content
             paths = ["yongshen.selected", "lines.origin.fushen.ganzhi", "relations.pairs"]
             for tool, arguments in [("liuyao", follow), ("show", {"report": full})]:

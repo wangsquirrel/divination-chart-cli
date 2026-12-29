@@ -43,7 +43,7 @@ uv run divination-chart-cli show cast.json --section relations.pairs
 |---|---|
 | 默认 | `meta` 标识盘种、视图版本和来源版本。`available_sections` 列出已计算章节，`additional_details` 提供部分详情入口。 |
 | `--full` | 单盘返回 divicast 标准报告 1.0，保留全部已请求字段和有意义的 null。报告不含 CLI 的 `meta` 或 `replay`。 |
-| `--section PATH` | 取一个完整字段的原始值，如 `natal.shensha`、`'lines[1].origin.fushen'`。数组下标从 0 开始。排盘时 `--section replay` 单独输出请求。 |
+| `--section PATH` | 取一个完整字段的原始值，如 `natal.shensha`、`'lines[1].origin.fushen'`。支持中文键，如启用 `--analysis` 后可取 `heuristic_analysis.wuxing.items.木.score`。数组下标从 0 开始。排盘时 `--section replay` 单独输出请求。 |
 | `--select PATH...` | 从 Core 选一个或多个字段，始终保留层级。数组省略下标，如 `--select lines.position lines.origin.ganzhi`。顺序、空数组和 null 保持不变。 |
 | `--full --select PATH...` | 从完整数据选取字段，如 `--full --select natal.shensha natal.taiyuan`。 |
 | `--line N` | 六爻爻位从 1 开始。返回完整 `line` 和本位实际 `change`。静爻的 `change` 为空。 |
@@ -51,6 +51,10 @@ uv run divination-chart-cli show cast.json --section relations.pairs
 | `--pretty` | 缩进显示，不改变返回的数据。 |
 
 `--section`、`--select`、`--line` 和 `--list` 互斥，其中只有 `--select` 可以与 `--full` 组合。局部查询通常只返回所选内容，需要同时保留重放依据可用 `--select replay natal.pillars`。
+
+排盘时只能整体选取 `replay`。CLI 和 MCP 都会拒绝 `replay.birth` 等子路径，以免重放时丢失非默认规则或查询范围。仅查看出生时间可用 `--select birth.at`。查询结构时仍可用 `schema bazi --section replay.birth`。
+
+同时需要重放请求和完整报告专有字段时，先取本次查询的 `replay`，再将其值传给同一盘种的 `--from-replay - --full --select`，只列详情字段。MCP 将该值传给 `request`，设置 `full=true`，用 `select` 选择详情。随机起卦后若错误已附 `error.replay`，直接复用该值，勿重摇。
 
 `show FILE` 读取完整存档，`show -` 从 stdin 读取。只按序列化 Schema 校验和选取 JSON，不重新排盘，也不从报告反推 `replay`。未请求的章节返回 `SECTION_NOT_REQUESTED`。
 
@@ -114,6 +118,8 @@ echo '{"time":{"at":"now"},"casting":{"method":"random","kind":"coins"}}' | uv r
 ```
 
 排盘和查阅成功时 stdout 只输出一个 JSON 值。失败时 stdout 为空，stderr 返回含 `error.code` 和 `error.message` 的 JSON，适用时附带 `field` 或 `hint`。错误输入返回 2，文件、依赖和运行错误返回 1。
+
+字段名有误时，CLI 和 MCP 在 `error.hint` 中提示相近路径或当前层级的可用字段，保留原查询路径供核对。比如流月起点用 `period.months.start.at`，交运分段起点用 `period.segments.start_at`。请核对后重新查询，程序不会自动替换字段。
 
 随机起卦完成后，若所选用神或字段不存在，或保存失败，错误中的 `error.replay` 可直接传给 `liuyao --from-replay` 或 MCP 的 `request`。它保留原时间、非默认规则和六个爻值，去掉无效用神，按已知爻值重新装盘。勿再次随机起卦。
 
