@@ -138,7 +138,15 @@ _MISSING = {
     "yongshen": "liuyao --yongshen SELECTOR",
     "meihua": "liuyao --time-method meihua",
 }
-_PATH = re.compile(r"[a-z][a-z_0-9]*(?:\[[0-9]{1,8}\])?(?:\.[a-z][a-z_0-9]*(?:\[[0-9]{1,8}\])?)*")
+
+
+def valid_field_name(name: str) -> bool:
+    return name.isidentifier() and not name.startswith("_")
+
+
+def _valid_section_token(token: str) -> bool:
+    key, bracket, index = token.partition("[")
+    return valid_field_name(key) and (not bracket or re.fullmatch(r"[0-9]{1,8}\]", index) is not None)
 
 
 def field_hint(parts: list[str], i: int, available: Document) -> str | None:
@@ -186,10 +194,10 @@ class MissingField(QueryError):
 
 
 def section(report: Document, path: str) -> Any:
-    if not _PATH.fullmatch(path):
+    parts = path.split(".")
+    if not all(_valid_section_token(token) for token in parts):
         raise QueryError("INVALID_PATH", "路径使用点号和从 0 开始的数组下标", path)
     item: Any = report
-    parts = path.split(".")
     for i, token in enumerate(parts):
         key, _, index = token.partition("[")
         if isinstance(item, dict) and key not in item:

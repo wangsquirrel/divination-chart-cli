@@ -248,6 +248,33 @@ def test_mcp_schema_and_error_paths():
     asyncio.run(verify())
 
 
+def test_mcp_chinese_section_and_mixed_replay_hint():
+    async def verify():
+        async with Client(create_server()) as client:
+            request = {
+                "birth": {"at": "1995-08-15T14:30", "gender": "male"},
+                "query": {"include_analysis": True},
+            }
+            field = "heuristic_analysis.wuxing.items.木.score"
+            report = (await client.call_tool("bazi", {"request": request, "full": True})).structured_content
+            score = report["heuristic_analysis"]["wuxing"]["items"]["木"]["score"]
+            for tool, args in [("bazi", {"request": request}), ("show", {"report": report})]:
+                result = await client.call_tool(tool, {**args, "section": field})
+                assert result.structured_content == {"path": field, "value": score}
+            for full in (False, True):
+                args = {"request": request, "select": ["replay", "natal.shensha"], "full": full}
+                failed = await client.call_tool("bazi", args, raise_on_error=False)
+                assert failed.is_error
+                hint = json.loads(failed.content[0].text)["error"]["hint"]
+                assert "replay" in hint and "request" in hint and "full=true" in hint
+            core = (await client.call_tool("bazi", {"request": request})).structured_content
+            args = {"request": core["replay"], "full": True, "select": ["natal.shensha"]}
+            detail = await client.call_tool("bazi", args)
+            assert detail.structured_content == {"natal": {"shensha": report["natal"]["shensha"]}}
+
+    asyncio.run(verify())
+
+
 def test_mcp_random_section_and_line_replay_without_another_draw():
     async def verify():
         async with Client(create_server()) as client:
@@ -314,6 +341,11 @@ def test_mcp_replay_followups_and_projection_match_cli():
             for query, code in [
                 ({"flow_year": 2026, "flow_years": [2027]}, "CONFLICTING_ARGUMENTS"),
                 ({"relations_through": "flow_year"}, "MISSING_ARGUMENT"),
+                (
+                    {"flow_year": 2027, "flow_years": [2028], "relations_through": "flow_year"},
+                    "CONFLICTING_ARGUMENTS",
+                ),
+                ({"flow_years": [0], "relations_through": "flow_year"}, "INVALID_ARGUMENT"),
             ]:
                 for invalid in [
                     {"request": {**request, "query": query}},

@@ -19,7 +19,7 @@ divination-chart-cli bazi --from-replay '{"birth":{"at":"1995-08-15T14:30","gend
 | 完整立春流年 | `--flow-year 2026` | `period.annual`、`period.segments`、`period.months` |
 | 比较多个年份 | `--flow-years 2021 2026-2028` | `periods[].annual`、`periods[].segments` |
 | 至流日的动态关系 | `--at TIME --relations-through flow_day` | `flow.relations.events` |
-| 需要库内的评分或候选格局 | 显式加 `--analysis` | `heuristic_analysis.geju.candidate` 与 `basis` |
+| 需要库内的评分或候选格局 | 显式加 `--analysis` | `heuristic_analysis.geju.candidate` 与 `basis`。中文键可直接查，如 `--section heuristic_analysis.wuxing.items.木.score` |
 
 单年和多年二选一，均可组合时点和大运查询。比较时用 `--select replay periods.annual.year periods.annual.pillar periods.segments`。深入某年可用 `--flow-year 2028 --select replay period.months`，后续查该年时沿用这次返回的 `replay`。
 

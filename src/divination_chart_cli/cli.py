@@ -66,10 +66,6 @@ def _years(tokens: list[str]) -> list[int]:
 
 
 def _query(args: Document) -> Document:
-    if "relations_through" in args and "at" not in args:
-        raise QueryError("MISSING_ARGUMENT", "--relations-through 必须与 --at 同时使用", "at")
-    if "flow_year" in args and "flow_years" in args:
-        raise QueryError("CONFLICTING_ARGUMENTS", "--flow-year 和 --flow-years 互斥")
     query = _take(args, "flow_year", "relations_through")
     if "flow_years" in args:
         query["flow_years"] = _years(args.pop("flow_years"))
@@ -224,7 +220,21 @@ def _invoke(argv: list[str]) -> str:
     except ValidationError as exc:
         from .requests import request_error
 
-        raise request_error(exc) from None
+        # BaziQuery decides error priority for all transports. Only translate flag names here.
+        error = request_error(exc)
+        if (
+            error.code == "MISSING_ARGUMENT"
+            and error.field == "query.target_at"
+            and "--relations-through" in seen
+        ):
+            error = QueryError(error.code, "--relations-through 必须与 --at 同时使用", "at")
+        if (
+            error.code == "CONFLICTING_ARGUMENTS"
+            and error.field == "query.flow_years"
+            and "--flow-years" in seen
+        ):
+            error = QueryError(error.code, "--flow-year 和 --flow-years 互斥")
+        raise error from None
 
 
 def main(argv: Sequence[str] | None = None) -> int:

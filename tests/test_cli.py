@@ -298,6 +298,16 @@ def test_saved_schema_and_cli_choices_are_discoverable():
             "CONFLICTING_ARGUMENTS",
         ),
         ("--relations-through flow_year", {"relations_through": "flow_year"}, "MISSING_ARGUMENT"),
+        (
+            "--flow-year 2027 --flow-years 2028 --relations-through flow_year",
+            {"flow_year": 2027, "flow_years": [2028], "relations_through": "flow_year"},
+            "CONFLICTING_ARGUMENTS",
+        ),
+        (
+            "--relations-through flow_year --flow-years 0",
+            {"relations_through": "flow_year", "flow_years": [0]},
+            "INVALID_ARGUMENT",
+        ),
     ],
 )
 def test_bazi_scope_errors_match_across_flags_json_and_replay(flags, query, code, capsys, monkeypatch):

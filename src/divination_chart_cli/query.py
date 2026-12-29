@@ -17,6 +17,7 @@ from .views import (
     project,
     section,
     system_of,
+    valid_field_name,
 )
 
 if TYPE_CHECKING:
@@ -30,7 +31,7 @@ def _mask(paths: Sequence[str]) -> Selection:
         raise QueryError("INVALID_PATH", "请指定至少一个字段", "select")
     for path in paths:
         parts = path.split(".")
-        if not all(key.isidentifier() and not key.startswith("_") for key in parts):
+        if not all(valid_field_name(key) for key in parts):
             raise QueryError("INVALID_PATH", "字段用点号分隔，数组省略下标，如 lines.origin", path)
         parent = result
         for key in parts[:-1]:
@@ -60,14 +61,32 @@ def _check_path(data: Document, path: str, full: bool) -> None:
         item = item[key]
 
 
-def _project_paths(view: Document, report: Document, paths: Sequence[str], mask: Selection) -> Document:
+def _replay_detail_hint(*, drawn: bool) -> str:
+    source = (
+        "直接复用 error.replay，勿重摇"
+        if drawn
+        else "先用 --section replay 取得本次查询的 replay，已有本次对象可跳过"
+    )
+    return (
+        f"{source}。通过标准输入传给 --from-replay - --full --select，只选详情，不再选 replay。"
+        "MCP 用该对象作为 request，传 full=true，select 只列详情字段"
+    )
+
+
+def _project_paths(
+    view: Document, report: Document, paths: Sequence[str], mask: Selection, *, drawn: bool
+) -> Document:
     for path in paths:
         try:
             _check_path(view, path, view is report)
         except QueryError as exc:
             if view is report or exc.code != "SECTION_NOT_FOUND":
                 raise
-            full_hint = "使用 --full --select，MCP 传 full=true 和 select"
+            full_hint = (
+                _replay_detail_hint(drawn=drawn)
+                if drawn or "replay" in mask
+                else "使用 --full --select，MCP 传 full=true 和 select"
+            )
             try:
                 _check_path(report, path, True)
             except QueryError as detail:
@@ -134,7 +153,10 @@ def query_result(
                     '用 --select replay 或 --section replay，MCP 传 select=["replay"] 或 section="replay"',
                 )
             if full and path == "replay":
-                raise QueryError("SECTION_NOT_FOUND", "完整报告不含 replay", path, "从 Core 选取 replay")
+                hint = (
+                    _replay_detail_hint(drawn=False) if len(paths) > 1 else "去掉 --full，MCP 传 full=false"
+                )
+                raise QueryError("SECTION_NOT_FOUND", "完整报告不含 replay", path, hint)
         source = report_data(request)
         random = isinstance(request, LiuyaoRequest) and isinstance(request.casting, RandomCast)
     with source as report:
@@ -158,7 +180,7 @@ def query_result(
 
                 result = core(report, saved_to, replay)
             if select is not None and mask is not None:
-                result = _project_paths(result, report, select, mask)
+                result = _project_paths(result, report, select, mask, drawn=random)
         if (
             random
             and section_path != "replay"

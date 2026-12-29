@@ -43,7 +43,7 @@ uv run divination-chart-cli show cast.json --section relations.pairs
 |---|---|
 | 默认 | `meta` 标识盘种、视图版本和来源版本。`available_sections` 列出已计算章节，`additional_details` 提供部分详情入口。 |
 | `--full` | 单盘返回 divicast 标准报告 1.0，保留全部已请求字段和有意义的 null。报告不含 CLI 的 `meta` 或 `replay`。 |
-| `--section PATH` | 取一个完整字段的原始值，如 `natal.shensha`、`'lines[1].origin.fushen'`。数组下标从 0 开始。排盘时 `--section replay` 单独输出请求。 |
+| `--section PATH` | 取一个完整字段的原始值，如 `natal.shensha`、`'lines[1].origin.fushen'`。支持中文键，如启用 `--analysis` 后可取 `heuristic_analysis.wuxing.items.木.score`。数组下标从 0 开始。排盘时 `--section replay` 单独输出请求。 |
 | `--select PATH...` | 从 Core 选一个或多个字段，始终保留层级。数组省略下标，如 `--select lines.position lines.origin.ganzhi`。顺序、空数组和 null 保持不变。 |
 | `--full --select PATH...` | 从完整数据选取字段，如 `--full --select natal.shensha natal.taiyuan`。 |
 | `--line N` | 六爻爻位从 1 开始。返回完整 `line` 和本位实际 `change`。静爻的 `change` 为空。 |
@@ -53,6 +53,8 @@ uv run divination-chart-cli show cast.json --section relations.pairs
 `--section`、`--select`、`--line` 和 `--list` 互斥，其中只有 `--select` 可以与 `--full` 组合。局部查询通常只返回所选内容，需要同时保留重放依据可用 `--select replay natal.pillars`。
 
 排盘时只能整体选取 `replay`。CLI 和 MCP 都会拒绝 `replay.birth` 等子路径，以免重放时丢失非默认规则或查询范围。仅查看出生时间可用 `--select birth.at`。查询结构时仍可用 `schema bazi --section replay.birth`。
+
+同时需要重放请求和完整报告专有字段时，先取本次查询的 `replay`，再将其值传给同一盘种的 `--from-replay - --full --select`，只列详情字段。MCP 将该值传给 `request`，设置 `full=true`，用 `select` 选择详情。随机起卦后若错误已附 `error.replay`，直接复用该值，勿重摇。
 
 `show FILE` 读取完整存档，`show -` 从 stdin 读取。只按序列化 Schema 校验和选取 JSON，不重新排盘，也不从报告反推 `replay`。未请求的章节返回 `SECTION_NOT_REQUESTED`。
 

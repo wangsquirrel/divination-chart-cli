@@ -211,6 +211,75 @@ def test_multi_year_detail_hint_explains_both_view_and_field():
     assert "periods.months.start.at" in error.value.hint
 
 
+@pytest.mark.parametrize(
+    "cmd,paths",
+    [
+        (BASE, "replay natal.shensha"),
+        (BASE + " --flow-years 2027 2028", "periods.months.start.at replay"),
+        (CAST, "relations.pairs replay"),
+    ],
+)
+def test_mixed_replay_and_details_hint_gives_a_working_two_step_query(cmd, paths):
+    for mode in ("--select", "--full --select"):
+        with pytest.raises(QueryError) as error:
+            call(f"{cmd} {mode} {paths}")
+        assert error.value.code == "SECTION_NOT_FOUND"
+        hint = error.value.hint
+        assert "--section replay" in hint and "--from-replay - --full --select" in hint
+        assert "request" in hint and "full=true" in hint
+    payload = call(f"{cmd} --section replay")
+    detail = next(p for p in paths.split() if p != "replay")
+    result = _invoke([cmd.split()[0], "--from-replay", json.dumps(payload), "--full", "--select", detail])
+    assert json.loads(result) == call(f"{cmd} --full --select {detail}")
+
+
+def test_mixed_replay_preserves_the_nested_correction():
+    with pytest.raises(QueryError) as error:
+        call(BASE + " --flow-years 2027 2028 --select replay periods.months.start_at")
+    assert "--from-replay" in error.value.hint and "periods.months.start.at" in error.value.hint
+
+
+def test_random_detail_hint_reuses_the_draw(monkeypatch):
+    with pytest.raises(QueryError) as error:
+        call("liuyao --at now --random coins --select replay relations.pairs")
+    assert "error.replay" in error.value.hint and "--section replay" not in error.value.hint
+    payload = error.value.replay
+    assert payload["casting"]["method"] == "lines"
+    monkeypatch.setattr("divicast.sixline.DivinatorySymbol.cast_random", lambda **kw: pytest.fail("redraw"))
+    args = ["liuyao", "--from-replay", json.dumps(payload), "--full", "--select"]
+    result = json.loads(_invoke([*args, "relations.pairs", "line_values", "calendar.cast_at"]))
+    assert result["line_values"] == payload["casting"]["values"]
+    assert result["calendar"]["cast_at"] == payload["time"]["at"]
+    assert len(result["relations"]["pairs"]) == 15
+
+
+def test_chinese_section_keys_match_selection_and_saved_data(tmp_path):
+    path = tmp_path / "chart.json"
+    cmd = BASE + " --analysis"
+    data = call(f"{cmd} --save {path}")
+    for field in (
+        "wuxing.items.木",
+        "wuxing.items.金.score",
+        "ten_god.scores.比肩",
+        "ten_god.family_scores.印星",
+    ):
+        key = "heuristic_analysis." + field
+        expected = data
+        selected = call(f"{cmd} --select {key}")
+        for part in key.split("."):
+            expected, selected = expected[part], selected[part]
+        assert call(f"{cmd} --section {key}") == call(f"show {path} --section {key}") == selected == expected
+
+
+@pytest.mark.parametrize(
+    "path", ["_private", "木.__class__", "木.", "木..金", "木[-1]", "木[0][1]", "木[123456789]"]
+)
+def test_section_rejects_invalid_paths_even_after_a_chinese_key(path):
+    with pytest.raises(QueryError) as error:
+        call(f"{BASE} --analysis --section heuristic_analysis.wuxing.items.{path}")
+    assert error.value.code == "INVALID_PATH"
+
+
 @pytest.mark.parametrize("mode", ["--select", "--full --select"])
 def test_multi_year_schema_fallback_preserves_plural_path(mode):
     # Before the first major cycle, the actual value is null and the schema supplies the field names.
