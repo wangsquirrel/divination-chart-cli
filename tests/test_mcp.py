@@ -202,6 +202,18 @@ def test_stdio_validation_keeps_input_out_of_client_errors_and_server_logs(tmp_p
 def test_mcp_schema_and_error_paths():
     async def verify():
         async with Client(create_server()) as client:
+            request = {"birth": {"at": "1990-08-15T14:30", "gender": "male"}, "query": {"flow_year": 2027}}
+            for option, path in [
+                ("select", "period.months.start_at"),
+                ("section", "period.months[0].start_at"),
+            ]:
+                args = {"request": request, option: [path] if option == "select" else path}
+                failed = await client.call_tool("bazi", args, raise_on_error=False)
+                assert failed.is_error
+                error = json.loads(failed.content[0].text)["error"]
+                assert error["code"] == "SECTION_NOT_FOUND" and error["field"] == path
+                assert path.replace("start_at", "start.at") in error["hint"]
+                assert "1990-08-15" not in failed.content[0].text
             for system, kind, path in [
                 ("liuyao", "input", "time.month_day"),
                 ("liuyao", "core", "calendar.kongwang"),

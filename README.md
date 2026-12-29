@@ -117,6 +117,8 @@ echo '{"time":{"at":"now"},"casting":{"method":"random","kind":"coins"}}' | uv r
 
 排盘和查阅成功时 stdout 只输出一个 JSON 值。失败时 stdout 为空，stderr 返回含 `error.code` 和 `error.message` 的 JSON，适用时附带 `field` 或 `hint`。错误输入返回 2，文件、依赖和运行错误返回 1。
 
+字段名有误时，CLI 和 MCP 在 `error.hint` 中提示相近路径或当前层级的可用字段，保留原查询路径供核对。比如流月起点用 `period.months.start.at`，交运分段起点用 `period.segments.start_at`。请核对后重新查询，程序不会自动替换字段。
+
 随机起卦完成后，若所选用神或字段不存在，或保存失败，错误中的 `error.replay` 可直接传给 `liuyao --from-replay` 或 MCP 的 `request`。它保留原时间、非默认规则和六个爻值，去掉无效用神，按已知爻值重新装盘。勿再次随机起卦。
 
 ## MCP

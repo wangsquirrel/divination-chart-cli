@@ -10,7 +10,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Literal
 
-from .views import CORE, Document, QueryError, Selection, System, system_of
+from .views import CORE, Document, QueryError, Selection, System, field_hint, system_of
 
 SchemaKind = Literal["input", "core", "report"]
 _DESCRIPTIONS = {
@@ -241,7 +241,12 @@ def _brief(name: str, node: Document, defs: Document) -> Document:
 
 
 def describe(
-    system: System, kind: SchemaKind = "core", path: str | None = None, full: bool = False
+    system: System,
+    kind: SchemaKind = "core",
+    path: str | None = None,
+    full: bool = False,
+    *,
+    for_select: bool = False,
 ) -> Document:
     if kind == "core" and path and path.partition(".")[0] in CORE[system]:
         root = _core_fields(system)
@@ -252,7 +257,11 @@ def describe(
         return deepcopy(root)
     node = root
     if path is not None:
-        for name in path.split("."):
+        parts = path.split(".")
+        for i, name in enumerate(parts):
+            # Each detailed periods[] item uses the single-year report schema. Keep the user's path in errors.
+            if for_select and system == "bazi" and kind == "report" and i == 0 and name == "periods":
+                name = "period"
             parent = _unwrap(node, defs)
             if parent.get("type") == "array":
                 if not isinstance(parent.get("items"), dict):
@@ -269,10 +278,17 @@ def describe(
                 hint = None
                 if "[" in path:
                     hint = "查询结构时省略数组下标，如 lines.origin"
-                elif system == "bazi" and (path == "periods" or path.startswith("periods.")):
+                elif not for_select and system == "bazi" and parts[0] == "periods":
                     hint = "多流年的单项详情见 schema bazi --kind report --section period"
-                elif kind == "core":
-                    hint = "完整字段可用 kind=report 查询，CLI 使用 --kind report"
+                else:
+                    fields = {
+                        key: _unwrap(prop, defs).get("properties", {})
+                        for key, prop in parent.get("properties", {}).items()
+                    }
+                    hint = field_hint(parts, i, fields)
+                    if kind == "core" and not for_select:
+                        report_hint = "查询完整报告结构用 --kind report，MCP 传 kind=report"
+                        hint = f"{hint}。{report_hint}" if hint else report_hint
                 raise QueryError("SECTION_NOT_FOUND", "该结构未定义指定字段", path, hint)
     if full:
         return deepcopy(_with_definitions(node, defs))

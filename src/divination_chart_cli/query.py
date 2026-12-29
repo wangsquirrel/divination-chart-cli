@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from .schema import describe, validate_saved
 from .views import (
     Document,
+    MissingField,
     QueryError,
     Selection,
     inventory,
@@ -45,19 +46,17 @@ def _mask(paths: Sequence[str]) -> Selection:
 def _check_path(data: Document, path: str, full: bool) -> None:
     """Validate against real fields, falling back to schema for nulls and empty arrays."""
     item: Any = data
-    for key in path.split("."):
+    parts = path.split(".")
+    for i, key in enumerate(parts):
         if isinstance(item, list):
             item = next((v for v in item if v is not None), None)
         if item is None:
-            system = system_of(data)
-            # Detailed multi-year items have exactly the library's single-period shape.
-            lookup = path.replace("periods.", "period.", 1) if full and path.startswith("periods.") else path
-            describe(system, "report" if full else "core", lookup)
+            describe(system_of(data), "report" if full else "core", path, for_select=True)
             return
-        if item is data and key not in data:
-            section(data, key)  # Keep the existing hint for a computation that was not requested.
-        if not isinstance(item, dict) or key not in item:
+        if not isinstance(item, dict):
             raise QueryError("SECTION_NOT_FOUND", "当前结果中没有该字段", path)
+        if key not in item:
+            raise MissingField(parts, i, item)
         item = item[key]
 
 
@@ -68,16 +67,19 @@ def _project_paths(view: Document, report: Document, paths: Sequence[str], mask:
         except QueryError as exc:
             if view is report or exc.code != "SECTION_NOT_FOUND":
                 raise
+            full_hint = "使用 --full --select，MCP 传 full=true 和 select"
             try:
                 _check_path(report, path, True)
-            except QueryError:
+            except QueryError as detail:
+                if (
+                    isinstance(exc, MissingField)
+                    and isinstance(detail, MissingField)
+                    and detail.depth > exc.depth
+                ):
+                    detail.hint = f"{full_hint}。{detail.hint}" if detail.hint else full_hint
+                    raise
                 raise exc from None
-            raise QueryError(
-                "SECTION_NOT_FOUND",
-                "该字段只在完整数据中可用",
-                path,
-                "使用 --full --select，MCP 传 full=true 和 select",
-            ) from exc
+            raise QueryError("SECTION_NOT_FOUND", "该字段只在完整数据中可用", path, full_hint) from exc
     return project(view, mask)
 
 

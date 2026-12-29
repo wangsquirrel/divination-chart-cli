@@ -167,3 +167,56 @@ def test_invalid_paths_are_not_silently_ignored(cmd, code):
     with pytest.raises(QueryError) as error:
         call(cmd)
     assert error.value.code == code
+
+
+@pytest.mark.parametrize(
+    "cmd,bad,valid",
+    [
+        (BASE + " --flow-year 2027 --select", "period.months.start_at", "period.months.start.at"),
+        (BASE + " --flow-year 2027 --section", "period.months[2].end_at", "period.months[2].end.at"),
+        (BASE + " --flow-year 2027 --select", "period.segments.start.at", "period.segments.start_at"),
+        (BASE + " --flow-years 2027 2028 --full --select", "periods.months.end_at", "periods.months.end.at"),
+        (CAST + " --select", "lines.origin.ganzh", "lines.origin.ganzhi"),
+        ("liuyao --month-day 卯 丙辰 --origin 乾 --select", "changes.postion", "changes.position"),
+        ("schema bazi --kind report --section", "period.months.start_at", "period.months.start.at"),
+    ],
+)
+def test_field_hints_preserve_the_requested_path(cmd, bad, valid):
+    with pytest.raises(QueryError) as error:
+        call(f"{cmd} {bad}")
+    assert error.value.code == "SECTION_NOT_FOUND"
+    assert error.value.field == bad
+    assert valid in error.value.hint
+    assert call(f"{cmd} {valid}") is not None
+
+
+def test_missing_field_lists_names_without_data_or_guessed_results(tmp_path):
+    saved = tmp_path / "report.json"
+    call(f"{BASE} --flow-year 2027 --save {saved}")
+    for cmd in (BASE + " --flow-year 2027", f"show {saved}"):
+        with pytest.raises(QueryError) as error:
+            call(cmd + " --select period.months.relations")
+        hint = error.value.hint
+        assert "period.months" in hint and "pillar" in hint
+        assert "1990" not in hint and "Asia/Shanghai" not in hint
+        with pytest.raises(QueryError) as error:
+            call(cmd + " --select natal.shensha")
+        assert "--full --select" in error.value.hint
+
+
+def test_multi_year_detail_hint_explains_both_view_and_field():
+    with pytest.raises(QueryError) as error:
+        call(BASE + " --flow-years 2027 2028 --select periods.months.start_at")
+    assert "--full --select" in error.value.hint
+    assert "periods.months.start.at" in error.value.hint
+
+
+@pytest.mark.parametrize("mode", ["--select", "--full --select"])
+def test_multi_year_schema_fallback_preserves_plural_path(mode):
+    # Before the first major cycle, the actual value is null and the schema supplies the field names.
+    cmd = f"{BASE} --flow-years 1991 {mode} periods.segments.major_cycle"
+    assert call(cmd + ".start_at")["periods"][0]["segments"][0]["major_cycle"] is None
+    with pytest.raises(QueryError) as error:
+        call(cmd + ".stat_at")
+    assert error.value.field == "periods.segments.major_cycle.stat_at"
+    assert "periods.segments.major_cycle.start_at" in error.value.hint
